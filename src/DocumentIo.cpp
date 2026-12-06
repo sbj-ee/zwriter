@@ -25,6 +25,7 @@
 #include <QVariant>
 
 #include <memory>
+#include <atomic>
 #include <QList>
 #include <QTextBlock>
 #include <QStringList>
@@ -39,6 +40,9 @@
 #include <QTemporaryFile>
 #include <cstdio>
 #include <sys/stat.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 #include <QSet>
 #include <QTextList>
 #include <QTextFragment>
@@ -3226,7 +3230,50 @@ bool verifyWritten(const QString &path, Format format, QString *error)
     return true;
 }
 
+std::atomic<int> g_syncs{0};
+std::atomic<bool> g_failSyncs{false};
+
+// Flushes a file's data (or a folder's entries) to the disk itself, so that
+// after a power cut the renamed file has its contents, not zero bytes
+// (1.24.1). On macOS fsync() only reaches the drive's cache: F_FULLFSYNC
+// goes further, falling back to fsync() where the file system lacks it.
+bool syncToDisk(const QString &path, bool directory)
+{
+    if (g_failSyncs) {
+        return false;
+    }
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC | (directory ? O_DIRECTORY : 0));
+    if (fd < 0) {
+        return false;
+    }
+    int r = -1;
+#ifdef F_FULLFSYNC
+    r = ::fcntl(fd, F_FULLFSYNC);
+#endif
+    if (r == -1) {
+        do {
+            r = ::fsync(fd);
+        } while (r == -1 && errno == EINTR);
+    }
+    ::close(fd);
+    if (r == 0) {
+        ++g_syncs;
+    }
+    return r == 0;
+}
+
 } // namespace
+
+namespace Testing {
+int diskSyncs()
+{
+    return g_syncs;
+}
+void setFailDiskSyncs(bool fail)
+{
+    g_failSyncs = fail;
+}
+} // namespace Testing
 
 QString backupPath(const QString &path)
 {
@@ -3308,6 +3355,11 @@ bool save(QTextDocument *doc, const QString &path, Format format, QString *error
         ::umask(mask);
         ::chmod(QFile::encodeName(tempPath).constData(), 0666 & ~mask);
     }
+    // The new file's bytes reach the disk before the rename can make it the
+    // document: otherwise a power cut can leave the rename without the data.
+    if (!syncToDisk(tempPath, false)) {
+        return fail(QStringLiteral("Could not save %1: the saved data could not be flushed to the disk.").arg(path));
+    }
     if (info.exists() && keepBackup) {
         // Keep the replaced file's permissions, and a backup of it.
         QFile::setPermissions(tempPath, QFile::permissions(finalPath));
@@ -3319,7 +3371,8 @@ bool save(QTextDocument *doc, const QString &path, Format format, QString *error
             return fail(QStringLiteral("Could not save %1: the backup %2 could not be written.")
                             .arg(path, QFileInfo(bak).fileName()));
         }
-        if (std::rename(QFile::encodeName(bakTemp).constData(), QFile::encodeName(bak).constData()) != 0) {
+        if (!syncToDisk(bakTemp, false)
+            || std::rename(QFile::encodeName(bakTemp).constData(), QFile::encodeName(bak).constData()) != 0) {
             QFile::remove(bakTemp);
             return fail(QStringLiteral("Could not save %1: the backup %2 could not be written.")
                             .arg(path, QFileInfo(bak).fileName()));
@@ -3331,6 +3384,10 @@ bool save(QTextDocument *doc, const QString &path, Format format, QString *error
         return fail(QStringLiteral("Could not replace %1 with the saved file.").arg(path));
     }
     guard.path.clear();
+    // And the folder, so the rename itself is on the disk. The file is saved
+    // whatever happens here (best effort: some file systems refuse a sync of
+    // a folder).
+    syncToDisk(info.absolutePath(), true);
     return true;
 }
 

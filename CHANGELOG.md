@@ -3,6 +3,30 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.24.1] — 2026-12-06
+
+LibreOffice opens zwriter's ODT files again; saves survive a power cut.
+
+- **ODT files from 1.18.0 to 1.24.0 didn't open in LibreOffice** (24.2: "source file could not
+  be loaded"). Since 1.18.0 zwriter builds its zip packages with the vendored miniz, whose
+  `mz_zip_writer_add_mem()` writes zero sizes in every local header and puts them in a data
+  descriptor after the data, even for the stored `mimetype` entry. `ZipPackage::write()` now uses
+  the callback writer with `MZ_ZIP_FLAG_WRITE_HEADER_SET_SIZE`: sizes and CRC in the local header,
+  no descriptors. This covers ODT saves, the metadata patch and EPUB export. Files saved by an
+  affected version open in LibreOffice once saved again with 1.24.1; zwriter itself always read
+  them. `odt_package_test` now walks a saved package's local headers as a strict reader does.
+- **Saves are flushed to the disk.** `DocumentIo::save()` `fsync`s the new file (and the
+  `.bak`) before renaming it over the document, and the folder after, using `F_FULLFSYNC` on macOS.
+  Before, a power cut soon after a save could leave the renamed file empty. A disk that refuses
+  the flush fails the save with a message, leaving the file and its `.bak` as they were. Recovery
+  copies get the same guarantee. Tests in `atomic_save_test`.
+- **Tests that ask LibreOffice to read zwriter's files** (`toc_preserve_test`, `book_toc_test`)
+  first convert LibreOffice's own fixture: if that fails, LibreOffice can't run on this machine and
+  the check is skipped with the reason; if only zwriter's file fails, the test fails with
+  LibreOffice's message. (They failed locally before, which was this ODT bug: CI has no
+  LibreOffice, so it never ran them.) `book_toc_test` no longer aborts when the converted file is
+  missing. Shared helper: `tests/LibreOfficeConvert.hpp`.
+
 ## [1.24.0] — 2026-12-06
 
 Crash recovery and cursor memory ([design](docs/design/autosave.md)).

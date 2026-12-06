@@ -4,6 +4,7 @@
 //   O ODT: saved as a real text:table-of-content (dot leaders), read back
 //     as zwriter's own; a LibreOffice ToC is still kept as it was
 
+#include "LibreOfficeConvert.hpp"
 #include "BookManifest.hpp"
 #include "BookToc.hpp"
 #include "DocumentIo.hpp"
@@ -139,24 +140,13 @@ int main(int argc, char **argv)
     check(!BookToc::hasToc(&lo) && !lo.property("zwriter.odtTocs").toStringList().isEmpty(),
           "O a LibreOffice ToC stays foreign (kept verbatim)");
 
-    const QString soffice = QStandardPaths::findExecutable(QStringLiteral("soffice"));
-    if (!soffice.isEmpty()) {
-        QProcess p;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(QStringLiteral("HOME"), tmp.path());
-        p.setProcessEnvironment(env);
-        p.start(soffice, {QStringLiteral("--headless"), QStringLiteral("--convert-to"), QStringLiteral("fodt"),
-                          QStringLiteral("--outdir"), tmp.filePath(QStringLiteral("lo")), out});
-        p.waitForFinished(120000);
-        QFile f(tmp.filePath(QStringLiteral("lo/toc.fodt")));
-        if (!f.open(QIODevice::ReadOnly)) {
-            qFatal("cannot open %s", qPrintable(f.fileName()));
-        }
-        const QString flat = QString::fromUtf8(f.readAll());
-        check(flat.contains(QLatin1String("text:name=\"zwriter-toc\"")) && flat.contains(QLatin1String("Bald Eagle")),
-              "O LibreOffice reads it as a table of contents");
+    const LibreOfficeFlat office = libreOfficeFlat(out, tmp.path());
+    if (office.usable) {
+        check(office.flat.contains(QLatin1String("text:name=\"zwriter-toc\""))
+                  && office.flat.contains(QLatin1String("Bald Eagle")),
+              "O LibreOffice reads it as a table of contents", office.why);
     } else {
-        std::printf("SKIP  LibreOffice not installed\n");
+        std::printf("SKIP  %s\n", qPrintable(office.why));
     }
     std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
     return g_failures ? 1 : 0;
