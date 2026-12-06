@@ -1,8 +1,13 @@
 # Releasing zwriter
 
 1. Make sure `project(zwriter VERSION x.y.z)` in `CMakeLists.txt` has the version to
-   release, and the `CHANGELOG.md` heading says the release date instead of "unreleased".
+   release, the README **Status** line shows the same version, and the `CHANGELOG.md` heading
+   says the release date instead of "unreleased" (an untagged version folded into this release
+   reads `DATE (not released separately; shipped in X.Y.Z)`).
    (Every pull request bumps the version and adds its changelog entry; change nothing else.)
+   `tools/check_version.sh --release vX.Y.Z` checks all of this; CI runs it without `--release`
+   on every pull request, and `release.yml` runs it with the tag before building, so a tag
+   that doesn't match stops the release.
 2. Merge to `main`, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. `.github/workflows/release.yml` builds and tests on Linux and macOS, packages
    `zwriter-X.Y.Z-Linux-amd64.deb` and `zwriter-X.Y.Z-Darwin.dmg`, writes `SHA256SUMS`,
