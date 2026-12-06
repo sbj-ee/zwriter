@@ -3,7 +3,7 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
-## [1.23.0] — unreleased
+## [1.23.0] — 2026-11-13
 
 In-app user guide.
 
@@ -17,7 +17,7 @@ In-app user guide.
 - New `HelpDialog` (`src/HelpDialog.{hpp,cpp}`) and `src/ui/zwriter-help.md` (via `ui.qrc`). Tests
   in `help_test` and `mainwindow_test`.
 
-## [1.22.1] — unreleased
+## [1.22.1] — 2026-11-07
 
 Fixes from the review of outline mode (1.21.0 / 1.22.0).
 
@@ -33,7 +33,7 @@ Fixes from the review of outline mode (1.21.0 / 1.22.0).
   to choose the heading again. If only text under a heading changed, the edit goes ahead at the
   heading's current position. New `OutlinePane::syncBeforeEdit()` and `editRefused()`.
 
-## [1.22.0] — unreleased
+## [1.22.0] — 2026-11-07 (not released separately; shipped in 1.22.1)
 
 Outline mode, part three: start a document from an outline.
 
@@ -52,7 +52,7 @@ Outline mode, part three: start a document from an outline.
 - `OutlineDraft` (`src/OutlineDraft.{hpp,cpp}`, no widgets) and `OutlineDraftDialog`; new test
   `outline_draft_test`, window checks in `mainwindow_test`.
 
-## [1.21.0] — unreleased
+## [1.21.0] — 2026-11-07 (not released separately; shipped in 1.22.1)
 
 Outline mode, part two: edit the document by its outline.
 
@@ -75,7 +75,7 @@ Outline mode, part two: edit the document by its outline.
   `headingCharFormat` / `styleBlockAsHeading` so the outline reuses it. New test
   `outline_edit_test`; pane and window checks in `outline_test` and `mainwindow_test`.
 
-## [1.20.0] — unreleased
+## [1.20.0] — 2026-11-07 (not released separately; shipped in 1.22.1)
 
 Outline pane (first part of outline mode).
 
@@ -326,7 +326,7 @@ Greek letters, EE and math symbols, subscript and superscript.
 - **View → Symbol Autocomplete** turns it off; on by default, saved (`symbols/autocomplete`).
 - The new **Insert** menu also lists Insert Table, Image, Caption and Page Break (still in Format too).
 
-## [1.12.0] — unreleased
+## [1.12.0] — 2026-10-27
 
 Ruler units and page sizes. The ruler counted unlabelled centimetres (0–21, an A4 sheet), which
 read like nothing in particular to a US writer.
@@ -345,7 +345,7 @@ read like nothing in particular to a US writer.
   orientation still come from Page Setup; the old app-wide `print/pageSize*` setting is no longer
   read.
 
-## [1.11.3] — unreleased
+## [1.11.3] — 2026-10-23
 
 Book files and dialog folders, from the Author's 1.11.0 retest (M4, M5).
 
@@ -362,7 +362,7 @@ Book files and dialog folders, from the Author's 1.11.0 retest (M4, M5).
   with an empty name and shows the full library path, instead of offering the first spare folder
   (often an old export folder).
 
-## [1.11.2] — unreleased
+## [1.11.2] — 2026-10-23 (not released separately; shipped in 1.11.3)
 
 Editor fixes from the Author's 1.11.0 retest (M2, M6).
 
@@ -373,7 +373,7 @@ Editor fixes from the Author's 1.11.0 retest (M2, M6).
   the Book sidebar its row shows just the title, which made it one line shorter and pulled the rows
   below up by about 12 px. The row keeps its height until the edit ends.
 
-## [1.11.1] — unreleased
+## [1.11.1] — 2026-10-23 (not released separately; shipped in 1.11.3)
 
 Table of contents fixes from the Author's 1.11.0 retest (M1, M3).
 
@@ -424,7 +424,7 @@ Tables of contents with page numbers and a home of their own, from the Author's 
   takes ~20 ms and opening one ~30 ms. The lag the Author saw is most likely the test machine's
   display; mainwindow_test group Z now prints these timings on every CI run.
 
-## [1.10.5] — unreleased
+## [1.10.5] — 2026-10-21 (not released separately; shipped in 1.11.0)
 
 Headings and chapter files, from the Author's 1.10.3 retest (N3, N5, minor items).
 
@@ -447,7 +447,7 @@ Headings and chapter files, from the Author's 1.10.3 retest (N3, N5, minor items
   renames files by itself. Renames go through temporary names, so swaps can't collide, and
   everything is rolled back if one fails. An open chapter follows its new file name.
 
-## [1.10.4] — unreleased
+## [1.10.4] — 2026-10-21 (not released separately; shipped in 1.11.0)
 
 Book sidebar fixes from the Author's 1.10.3 retest (N1, N6, N7).
 
