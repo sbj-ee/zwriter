@@ -17,7 +17,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.23.0 LANGUAGES CXX)
+project(zwriter VERSION 1.24.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -121,6 +121,11 @@ add_executable(zwriter
   src/MainWindowFile.cpp
   src/MainWindowBook.cpp
   src/MainWindowView.cpp
+  src/MainWindowRecovery.cpp
+  src/Recovery.cpp
+  src/Recovery.hpp
+  src/RecoveryDialog.cpp
+  src/RecoveryDialog.hpp
   src/MainWindowInternal.hpp
   src/MainWindow.hpp
   src/DocumentIo.cpp
@@ -679,6 +684,12 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME outline_draft COMMAND outline_draft_test)
   add_test(NAME outline_edit COMMAND outline_edit_test)
   set_tests_properties(outline_edit PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  # Crash recovery store and cursor memory (1.24.0): no window.
+  add_executable(recovery_test tests/recovery_test.cpp src/Recovery.cpp src/Recovery.hpp)
+  target_include_directories(recovery_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(recovery_test PRIVATE Qt6::Core)
+  add_test(NAME recovery COMMAND recovery_test)
 
   # Updater: version compare, release JSON, checksum, minisign (fixtures made
   # with the real minisign tool and a throwaway key), and the whole flow

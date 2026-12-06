@@ -3240,6 +3240,12 @@ bool save(QTextDocument *doc, const QString &path, Format format, QString *error
 
 bool save(QTextDocument *doc, const QString &path, Format format, QString *error, const SavePatch &patch)
 {
+    return save(doc, path, format, error, patch, true);
+}
+
+bool save(QTextDocument *doc, const QString &path, Format format, QString *error, const SavePatch &patch,
+          bool keepBackup)
+{
     auto fail = [&](const QString &msg) {
         if (error) {
             *error = msg;
@@ -3302,7 +3308,7 @@ bool save(QTextDocument *doc, const QString &path, Format format, QString *error
         ::umask(mask);
         ::chmod(QFile::encodeName(tempPath).constData(), 0666 & ~mask);
     }
-    if (info.exists()) {
+    if (info.exists() && keepBackup) {
         // Keep the replaced file's permissions, and a backup of it.
         QFile::setPermissions(tempPath, QFile::permissions(finalPath));
         const QString bak = backupPath(finalPath);

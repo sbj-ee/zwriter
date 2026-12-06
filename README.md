@@ -20,7 +20,7 @@ Public repository: https://github.com/sbj-ee/zwriter
 
 ## Status
 
-**1.23.0** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
+**1.24.0** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
 [Releases page](https://github.com/sbj-ee/zwriter/releases); changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install
@@ -89,7 +89,7 @@ never installed.
 - **Fit Page to Width** (View → Fit Page to Width, `Ctrl+Shift+W`, default off) — in Full Page view, zooms the page so it fills the window width and follows the window as you resize it. Only the view is scaled: lines and pages break exactly as they print, and the document is not changed
 - **Bundled iA Writer fonts** — iA Writer **Duo** (Markdown-mode default) and **Mono** are embedded in the app and appear in the font picker; see [Font credits](#font-credits)
 - **Default body face (ODT / TXT / RTF): typewriter / Courier-class monospace at 12 pt** (`Courier New` → `Courier` → `Courier Prime` → `Nimbus Mono PS` → `Liberation Mono` → `Noto Sans Mono` → `Menlo` / `Monaco` → `DejaVu Sans Mono` → `monospace`); switch/enlarge anytime via the font picker; ODT round-trip preserves face/size; print/PDF honor fonts and match Full Page density
-- **Six menus, nothing extra**: **File** (New / New Markdown Document / New Book / New Chapter / Open / Recent / Save / Insert/Update Table of Contents / Export PDF / Export Book (PDF, EPUB) / Print Book / Print / Print Preview / Page Setup / Page Size & Ruler Units / Properties / Quit), **Edit** (Undo–Redo, Cut/Copy/Paste, Paste as Plain Text, Find / Replace), **Format** (B/I/U, Subscript/Superscript, Paragraph Style, Paragraph…, Increase/Decrease Indent, Align, Lists, Insert Table, Table rows/columns, Insert Image, Insert Caption, Insert Page Break, Page Numbers, Header & Footer, Clear Formatting), **Insert** (Symbol…, Table, Image, Caption, Page Break), **View** (Full Page, Fit Page to Width, Zoom In, Zoom Out, Actual Size, Ruler, Symbol Autocomplete, Math Auto-Replace, Page Guides, Typewriter Scroll, Focus Mode, Key Sounds, Spell Check, Smart Quotes, Theme, Always Show Toolbar, Markdown Preview, Library Sidebar, Choose Library Folder, Book Sidebar, Full Screen), **Help**
+- **Six menus, nothing extra**: **File** (New / New Markdown Document / New Book / New Chapter / Open / Recent / Save / Keep Recovery Copies / Insert/Update Table of Contents / Export PDF / Export Book (PDF, EPUB) / Print Book / Print / Print Preview / Page Setup / Page Size & Ruler Units / Properties / Quit), **Edit** (Undo–Redo, Cut/Copy/Paste, Paste as Plain Text, Find / Replace), **Format** (B/I/U, Subscript/Superscript, Paragraph Style, Paragraph…, Increase/Decrease Indent, Align, Lists, Insert Table, Table rows/columns, Insert Image, Insert Caption, Insert Page Break, Page Numbers, Header & Footer, Clear Formatting), **Insert** (Symbol…, Table, Image, Caption, Page Break), **View** (Full Page, Fit Page to Width, Zoom In, Zoom Out, Actual Size, Ruler, Symbol Autocomplete, Math Auto-Replace, Page Guides, Typewriter Scroll, Focus Mode, Key Sounds, Spell Check, Smart Quotes, Theme, Always Show Toolbar, Markdown Preview, Library Sidebar, Choose Library Folder, Book Sidebar, Restore Cursor Position, Full Screen), **Help**
 - **Polished native Save/Open/Export dialogs** (Qt `QFileDialog`: Documents sidebar, last-dir via QSettings, live suffix from filter, OS overwrite confirm, Create Directory/New Folder via native panel, titles “Save Document” / “Open Document” / “Export PDF” / “Export Book as PDF” / “Export Book as EPUB”)
 - **Native save default: ODT**; also open/save **Markdown** (text byte-faithful; pictures in `<name>.assets/`), **TXT** and best-effort **RTF** (no proprietary `.zwriter`, no DOCX in v1). **What ODT round-trips:** text including repeated spaces, tabs and line breaks; font family/size; bold/italic/underline; Heading 1–3 (saved as `text:h` with an outline level, so they reopen as headings in zwriter and LibreOffice); paragraph alignment (left / center / right / justify as `fo:text-align`; from LibreOffice files also `start` / `end` and alignment inherited from named styles such as Title or Text Body in styles.xml); paragraph indents, spacing, line spacing and named styles (Title, Subtitle, Block Quote, Caption, Bibliography); pictures (inline or wrapped, with captions); tables of contents (zwriter's generated one, and a LibreOffice one kept as it was); bulleted/numbered/nested lists (nested levels keep their own numbering/bullet style, also from LibreOffice files); tables incl. merged cells; blank paragraphs; manual page breaks; header/footer text and document properties (meta.xml; header, footer, page size and margins are also written as an ODF master page in styles.xml, so LibreOffice shows them). After one save, further save/open cycles give the same document again (checked by `tests/odt_roundtrip_test`). **What does not:** text/highlight colours (dropped, so text follows the theme), footnotes, links, and per-table styling — a reopened table always gets zwriter's standard border/padding, so custom table borders are lost. Opening a file never marks it modified
 - **Open from anywhere**: `zwriter FILE…` on the command line (`zwriter --version`, `zwriter --help`), or *Open With → zwriter* / double-click in a file manager (the desktop entry registers ODT, Markdown, plain text and RTF; the macOS app declares `.md` / `.markdown`). The first file opens in the running window, each further file in its own window. Files with an unrecognised extension (`.conf`, …) open as plain text and are saved back as plain text — never rewritten as ODT
@@ -104,6 +104,8 @@ never installed.
 - **Focus mode** — dim everything except the current paragraph or sentence (scope in View → Focus Scope). Sentences are found with Unicode sentence boundaries (`QTextBoundaryFinder`), so `?`, `!`, quotes and non-Latin punctuation work; each theme has its own dim colour
 - **Find / Replace** — keyboard-first bar (Ctrl+F / Ctrl+H); next/prev, replace, replace all; optional match case
 - **Recent files** — File → Open Recent; persisted via QSettings; stale paths cleared
+- **Crash recovery** (File → Keep Recovery Copies, default **on**) — while a document has unsaved changes, zwriter keeps a copy of it in a private folder (`~/.local/share/sbj-ee/zwriter/recovery/` on Linux, `~/Library/Application Support/sbj-ee/zwriter/recovery/` on macOS): 5 s after typing stops, and at least every 60 s during a long burst. **Your own file is never written** except when you save. After a crash, power cut or forced quit, the next start offers the kept copies (**Restore / Discard / Decide Later**); a restored document has its original name, formatting and caret position, and is unsaved until you save it. If the file was changed on disk after the copy was kept, Save asks where to save instead of overwriting it. Copies go when you save, choose Don't Save or close normally; ones nobody restores are deleted after 30 days. Markdown copies are byte for byte; everything else is kept as ODT. Design: [docs/design/autosave.md](docs/design/autosave.md)
+- **Restore cursor position** (View → Restore Cursor Position, default **on**) — reopening one of the last 100 files puts the caret back where you left it
 - **Smart quotes / dashes** (default **off**) — curly quotes and en/em dashes from ASCII while typing
 - Esc chrome pin/unpin, F11 fullscreen
 - Optional typewriter key-sound toggle (**default off**) — old-manual-typewriter `key-1..6.wav` strikes (random variant per key), `space.wav` for Space/Backspace, and `return.wav` carriage slide and bell; typing/Return only (not arrow navigation)
@@ -127,7 +129,7 @@ never installed.
 
 ### Still roadmap / known limits
 
-- Richer themes pack (beyond Paper / Dark room / Inverse), autosave + restore cursor, multi-document / sessions
+- Richer themes pack (beyond Paper / Dark room / Inverse), multi-document / sessions; saving to the file itself automatically (zwriter keeps recovery copies instead; see Crash recovery)
 - Daily word / time goal, scene / chapter navigation (the Book sidebar lists chapters; the Outline pane lists the open document's headings)
 - Whole-book export limits: the table of contents goes two levels deep (chapters and their top headings; deeper headings such as Heading 3 are left out on purpose, to keep it to a page or two) and long entries are cut to one line; the title page shows only the book title; EPUB has no cover or author, its language is English, tables become plain paragraphs, lists are not nested and only web links are kept. The page numbers in the editor's table of contents are the whole-book PDF's (not the editor's own pages) and are read from the saved chapter files, so they catch up when a chapter is saved; only "Figure" captions are numbered
 - Richer ODT/RTF style round-trip (colours, footnotes, per-table styling — reopened tables always get the standard border/padding); RTF is best-effort (bold/italic/underline, paragraph alignment, headings by size, tables, Unicode; lists are exported as literal bullet/number text)
@@ -167,7 +169,8 @@ never installed.
 - **Paragraph formatting** (indents, spacing, line spacing, named styles, ruler)
 - **Pictures** with captions and automatic figure numbers (Figure <chapter>.<n>)
 - **Book**: generated table of contents; whole-book **Export Book** (PDF, EPUB 3) and **Print Book**
-- Planned, not in yet: autosave + restore cursor, multi-document / sessions, daily word / time goal,
+- **Crash recovery** copies of unsaved work, and reopened files keep their caret position
+- Planned, not in yet: multi-document / sessions, daily word / time goal,
   scene navigation inside a document
 
 ## v1 OUT
@@ -245,7 +248,7 @@ Markdown and TXT are plain UTF-8 text; nothing else is written into a `.md` file
 a version header.
 
 ```cmake
-project(zwriter VERSION 1.23.0 LANGUAGES CXX)  # bump here only
+project(zwriter VERSION 1.24.0 LANGUAGES CXX)  # bump here only
 ```
 
 Semver `MAJOR.MINOR.PATCH`. GitHub Release tags: `vX.Y.Z`. Artifacts:

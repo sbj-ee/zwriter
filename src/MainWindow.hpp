@@ -6,6 +6,7 @@
 #include "BookToc.hpp"
 #include "DocumentIo.hpp"
 #include "DocumentMeta.hpp"
+#include "Recovery.hpp"
 
 #include "UpdateHost.hpp"
 
@@ -13,6 +14,7 @@
 #include <QTextCharFormat>
 #include <QPageLayout>
 #include <QPageSize>
+#include <QDateTime>
 #include <QPointer>
 #include "ParagraphDialog.hpp"
 #include <QString>
@@ -68,6 +70,21 @@ public:
     // After a rename in the Book sidebar: the chapter's title heading follows.
     void retitleChapterHeading(const QString &path, const QString &oldTitle, const QString &newTitle);
     explicit MainWindow(QWidget *parent = nullptr);
+    ~MainWindow() override;
+
+    // Crash recovery (1.24.0, docs/design/autosave.md). At startup: offer the
+    // copies windows that didn't close properly left behind. Restores the
+    // first one chosen into this window (true) and starts a zwriter for each
+    // other one.
+    bool offerRecovery();
+    // `zwriter --recover <session folder>`: restore that copy here.
+    bool restoreRecoverySession(const QString &sessionDir);
+    // Tests: write the copy now / where this window keeps it / is one there.
+    void writeRecoveryCopyNow() { writeRecoveryCopy(); }
+    QString recoverySessionDir() const { return m_recovery ? m_recovery->dir() : QString(); }
+    bool hasRecoveryCopy() const { return m_recovery && m_recovery->hasCopy(); }
+    bool recoveryTimersActive() const;
+    qint64 lastRecoveryCopyMs() const { return m_lastRecoveryCopyMs; }
 
     // Paragraph formatting (1.7.0); public for tests.
     void showStylesDialog();                    // Format → Styles… (1.15.0)
@@ -307,6 +324,19 @@ private:
     bool saveToPath(const QString &path, DocumentIo::Format format);
     void setCurrentFile(const QString &path, DocumentIo::Format format);
     bool openPath(const QString &path);
+    // ODT meta.xml / styles.xml for a save of `doc` with `meta` (real saves
+    // and recovery copies).
+    DocumentIo::SavePatch odtSavePatch(const QTextDocument *doc, const DocumentMeta &meta) const;
+    // Recovery copies (1.24.0).
+    void scheduleRecoveryCopy();
+    bool writeRecoveryCopy();
+    void clearRecoveryCopy();
+    bool restoreFromCopy(const Recovery::Manifest &manifest, const QString &copyPath);
+    // Cursor memory (1.24.0): store the caret of the file being left; put it
+    // back in one just opened.
+    void rememberCursor();
+    void recallCursor(const QString &path);
+    void revealCaretSoon();
     QString documentsStartDir() const;
     void rememberDocDir(const QString &path);
     void setupNativeFileDialog(QFileDialog &dlg) const;
@@ -516,6 +546,21 @@ private:
     QStringList m_recentFiles;
     QString m_lastDocDir;
     bool m_dirty = false;
+    // Crash recovery (1.24.0).
+    std::unique_ptr<Recovery::Session> m_recovery;
+    QTimer *m_recoveryIdleTimer = nullptr;
+    QTimer *m_recoveryMaxTimer = nullptr;
+    QAction *m_keepRecoveryAction = nullptr;
+    QAction *m_restoreCursorAction = nullptr;
+    bool m_restoringCopy = false;    // openPath() of a recovery copy in progress
+    bool m_unsavedRecovery = false;  // restored text: unsaved even if unchanged since
+    bool m_recoveryConflict = false; // the original changed on disk: Save goes to Save As
+    bool m_recoveryWarned = false;   // "couldn't write a recovery copy" shown once
+    qint64 m_lastRecoveryCopyMs = -1;
+    // The original file as it was on disk when opened or last saved.
+    QDateTime m_originalMtime;
+    qint64 m_originalSize = -1;
+    int m_wordCount = 0;
     bool m_chromeVisible = false;
     bool m_hideAwayPinned = true;      // default: toolbar/menus/status stay visible
     bool m_pageGuides = false;

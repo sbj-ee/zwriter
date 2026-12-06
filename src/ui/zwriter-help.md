@@ -28,7 +28,9 @@ zwriter opens and saves **ODT** (the native rich-text format), **Markdown** (`.m
 
 **File → New from Outline…** opens a box where you type an outline (one heading per line) and choose **Document (ODT)** or **Markdown**. *Create* starts a new unsaved document with those headings.
 
-Use **File → Open…** (`Ctrl+O`) or **File → Open Recent** (`Ctrl+1` … `Ctrl+8`) to reopen a file. **File → Save** / **Save As…** write the current document; the format follows the name you choose.
+Use **File → Open…** (`Ctrl+O`) or **File → Open Recent** (`Ctrl+1` … `Ctrl+8`) to reopen a file. **File → Save** / **Save As…** write the current document; the format follows the name you choose. A reopened file puts the caret back where you left it (**View → Restore Cursor Position** turns that off).
+
+**Crash recovery.** While a document has unsaved changes, zwriter keeps a copy of them in a private folder: a few seconds after you stop typing, and at least once a minute while you type. It never writes your own file; only **Save** does that. If zwriter crashes, the power goes or it is forced to quit, the next start lists the documents it kept: **Restore** opens them with their changes unsaved (save to keep them), **Discard** deletes the copies and **Decide Later** asks again next time. If the file was changed on disk after the copy was kept, **Save** asks where to save, so neither version is lost. Copies are deleted when you save, choose *Don't Save* or close normally, and after 30 days. **File → Keep Recovery Copies** turns this off.
 
 ## Hide-Away Toolbar & View Modes
 

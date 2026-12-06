@@ -294,6 +294,7 @@ void MainWindow::startNewDocument(bool markdown)
 // window. Never asks about unsaved changes: the callers have (maybeSave()).
 void MainWindow::resetDocument(bool markdown)
 {
+    rememberCursor();
     m_editor->clear();
     DocumentIo::resetMarkdownFileFormat(m_editor->document()); // LF, no BOM
     m_meta = DocumentMeta{};
@@ -326,7 +327,7 @@ bool MainWindow::maybeSave()
     if (!m_dirty) {
         return true;
     }
-    if (!m_metaDirty && !contentDiffersFromClean()) {
+    if (!m_metaDirty && !m_unsavedRecovery && !contentDiffersFromClean()) {
         // Marked dirty, but the document is exactly what was opened or last
         // saved (e.g. an edit typed and deleted again): nothing to lose.
         m_dirty = false;
@@ -428,6 +429,34 @@ int MainWindow::offerAssetCleanup(const QString &markdownPath, const QString &te
     return removed;
 }
 
+DocumentIo::SavePatch MainWindow::odtSavePatch(const QTextDocument *doc, const DocumentMeta &meta) const
+{
+    OdtPageStyle page;
+    if (m_printer) {
+        const QPageLayout layout = m_printer->pageLayout();
+        page.sheetMm = PrintLayout::sheetSizeMm(layout);
+        page.marginsMm = layout.margins(QPageLayout::Millimeter);
+        page.landscape = layout.orientation() == QPageLayout::Landscape;
+    }
+    const QFont body = doc->defaultFont();
+    if (!body.family().isEmpty()) {
+        page.fontFamily = body.family();
+    }
+    const qreal bodyPt = body.pointSizeF() > 0 ? body.pointSizeF() : qreal(kDefaultBodyPointSize);
+    page.fontPointSize = qMax(8.0, bodyPt - 2.0); // as paintHeaderFooter()
+    return [meta, page](const QString &tempPath, QString *err) {
+        QString metaErr;
+        if (!OdtMeta::writeToOdt(tempPath, meta, &metaErr, page)) {
+            if (err) {
+                *err = QStringLiteral("Could not write the document's metadata and page layout (%1)")
+                           .arg(metaErr.isEmpty() ? QStringLiteral("unknown error") : metaErr);
+            }
+            return false;
+        }
+        return true;
+    };
+}
+
 bool MainWindow::saveToPath(const QString &path, DocumentIo::Format format)
 {
     m_meta.ensureDefaults();
@@ -470,32 +499,8 @@ bool MainWindow::saveToPath(const QString &path, DocumentIo::Format format)
     // fails the save and the file on disk is left as it was.
     DocumentIo::SavePatch patch;
     if (format == DocumentIo::Format::Odt) {
-        OdtPageStyle page;
-        if (m_printer) {
-            const QPageLayout layout = m_printer->pageLayout();
-            page.sheetMm = PrintLayout::sheetSizeMm(layout);
-            page.marginsMm = layout.margins(QPageLayout::Millimeter);
-            page.landscape = layout.orientation() == QPageLayout::Landscape;
-        }
-        const QFont body = doc->defaultFont();
-        if (!body.family().isEmpty()) {
-            page.fontFamily = body.family();
-        }
-        const qreal bodyPt = body.pointSizeF() > 0 ? body.pointSizeF() : qreal(kDefaultBodyPointSize);
-        page.fontPointSize = qMax(8.0, bodyPt - 2.0); // as paintHeaderFooter()
         m_meta.styleFonts = StyleFonts::serialize(m_styleFonts);
-        const DocumentMeta meta = m_meta;
-        patch = [meta, page](const QString &tempPath, QString *err) {
-            QString metaErr;
-            if (!OdtMeta::writeToOdt(tempPath, meta, &metaErr, page)) {
-                if (err) {
-                    *err = QStringLiteral("Could not write the document's metadata and page layout (%1)")
-                               .arg(metaErr.isEmpty() ? QStringLiteral("unknown error") : metaErr);
-                }
-                return false;
-            }
-            return true;
-        };
+        patch = odtSavePatch(doc, m_meta);
     }
 
     QString error;
@@ -554,6 +559,9 @@ int MainWindow::alignKeptTocTabs()
 
 bool MainWindow::openPath(const QString &path)
 {
+    if (!m_restoringCopy) {
+        rememberCursor(); // the file being left
+    }
     QString error;
     // The highlighter keeps per-block state in QTextBlock::userState, which
     // the ODT import also uses to mark paragraphs (a kept table of contents):
@@ -630,6 +638,9 @@ bool MainWindow::openPath(const QString &path)
     m_editor->document()->clearUndoRedoStacks(); // Ctrl+Z right after open: nothing
     m_editor->document()->setModified(false);
     setCurrentFile(path, fmt); // clean: no '*', no save prompt
+    if (!m_restoringCopy) {
+        recallCursor(path); // 1.24.0: where the caret was when the file was left
+    }
     syncViewActions();
     updateStats();
     syncFormatActions();
@@ -640,6 +651,11 @@ bool MainWindow::openPath(const QString &path)
             QStringLiteral("Note: this file mixes line endings or is not valid UTF-8; "
                            "saving will normalise it"),
             8000);
+    }
+    if (m_restoringCopy) {
+        // restoreFromCopy() takes on the original file's name first, then
+        // runs these for it (the copy's own path is in no book).
+        return true;
     }
     // A generated table of contents catches up with chapters edited since,
     // and figure numbers with the chapter's place in the book.
@@ -895,6 +911,17 @@ void MainWindow::fileOpen()
 
 void MainWindow::fileSave()
 {
+    if (m_recoveryConflict) {
+        // Restored changes to a file that was changed on disk since: never
+        // overwrite it without a choice.
+        QMessageBox::information(
+            this, QStringLiteral("Save Restored Changes"),
+            QStringLiteral("“%1” was changed on disk after these changes were kept. Choose where to save "
+                           "them, so neither version is lost.")
+                .arg(QFileInfo(m_currentPath).fileName()));
+        fileSaveAs();
+        return;
+    }
     if (m_currentPath.isEmpty()) {
         fileSaveAs();
         return;

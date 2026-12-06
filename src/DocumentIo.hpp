@@ -80,6 +80,10 @@ bool load(QTextDocument *doc, const QString &path, QString *error = nullptr);
 using SavePatch = std::function<bool(const QString &tempPath, QString *error)>;
 bool save(QTextDocument *doc, const QString &path, Format format, QString *error = nullptr);
 bool save(QTextDocument *doc, const QString &path, Format format, QString *error, const SavePatch &patch);
+// As above; with keepBackup false no "<path>.bak" is made (recovery copies,
+// 1.24.0, replace themselves every minute and need none).
+bool save(QTextDocument *doc, const QString &path, Format format, QString *error, const SavePatch &patch,
+          bool keepBackup);
 // The backup save() keeps of the file it replaced: path + ".bak".
 QString backupPath(const QString &path);
 
