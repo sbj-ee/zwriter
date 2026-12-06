@@ -3,7 +3,7 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
-## [1.24.0] — unreleased
+## [1.24.0] — 2026-12-06
 
 Crash recovery and cursor memory ([design](docs/design/autosave.md)).
 
