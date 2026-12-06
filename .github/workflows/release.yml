@@ -38,6 +38,13 @@ jobs:
     outputs:
       publish: ${{ steps.check.outputs.publish }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Tag = CMakeLists.txt version, README matches, no CHANGELOG heading
+      # still says "unreleased". Fails before anything is built or published.
+      - name: Check version, README and CHANGELOG
+        run: tools/check_version.sh --release "$GITHUB_REF_NAME"
+
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
