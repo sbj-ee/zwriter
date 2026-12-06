@@ -4,6 +4,7 @@
 // Fixture: tests/data/toc-libreoffice.odt, made by
 //   soffice --headless --convert-to odt tests/data/toc-libreoffice.fodt
 
+#include "LibreOfficeConvert.hpp"
 #include "DocumentIo.hpp"
 
 #include <QFile>
@@ -156,23 +157,13 @@ int main(int argc, char **argv)
     }
 
     // LibreOffice (when installed) still sees a table of contents.
-    const QString soffice = QStandardPaths::findExecutable(QStringLiteral("soffice"));
-    if (!soffice.isEmpty()) {
-        QProcess lo;
-        lo.setWorkingDirectory(tmp.path());
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(QStringLiteral("HOME"), tmp.path());
-        lo.setProcessEnvironment(env);
-        lo.start(soffice, {QStringLiteral("--headless"), QStringLiteral("--convert-to"), QStringLiteral("fodt"),
-                           QStringLiteral("--outdir"), tmp.filePath(QStringLiteral("lo")), out});
-        lo.waitForFinished(120000);
-        QFile f(tmp.filePath(QStringLiteral("lo/saved.fodt")));
-        const bool opened = f.open(QIODevice::ReadOnly);
-        const QString flat = opened ? QString::fromUtf8(f.readAll()) : QString();
-        check(flat.contains(QLatin1String("<text:table-of-content ")) && flat.contains(QLatin1String("Meadowlarks")),
-              "LibreOffice reads the saved file's ToC");
+    const LibreOfficeFlat office = libreOfficeFlat(out, tmp.path());
+    if (office.usable) {
+        check(office.flat.contains(QLatin1String("<text:table-of-content "))
+                  && office.flat.contains(QLatin1String("Meadowlarks")),
+              "LibreOffice reads the saved file's ToC", office.why);
     } else {
-        std::printf("SKIP  LibreOffice not installed\n");
+        std::printf("SKIP  %s\n", qPrintable(office.why));
     }
     std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
     return g_failures ? 1 : 0;

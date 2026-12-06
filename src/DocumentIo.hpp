@@ -84,6 +84,12 @@ bool save(QTextDocument *doc, const QString &path, Format format, QString *error
 // 1.24.0, replace themselves every minute and need none).
 bool save(QTextDocument *doc, const QString &path, Format format, QString *error, const SavePatch &patch,
           bool keepBackup);
+// save() flushes the new file (and the .bak) to the disk before the rename,
+// and the folder after it (1.24.1): a power cut can't leave an empty file.
+namespace Testing {
+int diskSyncs();                   // successful flushes so far
+void setFailDiskSyncs(bool fail);  // simulate a disk that refuses them
+} // namespace Testing
 // The backup save() keeps of the file it replaced: path + ".bak".
 QString backupPath(const QString &path);
 

@@ -6,11 +6,30 @@
 #include <QFileInfo>
 
 #include <atomic>
+#include <cstring>
+#include <ctime>
 
 #include "miniz.h"
 
 namespace ZipPackage {
 namespace {
+
+// A member's bytes, handed to miniz through its read callback.
+struct MemorySource {
+    const char *data;
+    size_t size;
+};
+
+size_t readMemory(void *opaque, mz_uint64 offset, void *buf, size_t n)
+{
+    const auto *src = static_cast<const MemorySource *>(opaque);
+    if (offset >= src->size) {
+        return 0;
+    }
+    const size_t count = n < src->size - size_t(offset) ? n : src->size - size_t(offset);
+    std::memcpy(buf, src->data + offset, count);
+    return count;
+}
 
 std::atomic_bool g_failWrites{false};
 
@@ -144,10 +163,19 @@ QByteArray Package::toData(bool *ok, QString *error) const
         }
     }
     bool good = true;
+    const MZ_TIME_T now = std::time(nullptr);
     for (const Member *m : order) {
         const QByteArray name = m->name.toUtf8();
         const mz_uint level = m->name == QLatin1String("mimetype") ? MZ_NO_COMPRESSION : MZ_DEFAULT_LEVEL;
-        if (!mz_zip_writer_add_mem(&z, name.constData(), m->data.constData(), size_t(m->data.size()), level)) {
+        // Sizes and CRC go in each local header, with no data descriptor
+        // after the data. mz_zip_writer_add_mem() always writes zero sizes and
+        // a descriptor (miniz 3.x), and LibreOffice 24.2 refuses such a
+        // package: "source file could not be loaded" (1.24.1). The callback
+        // writer honours MZ_ZIP_FLAG_WRITE_HEADER_SET_SIZE.
+        MemorySource src{m->data.constData(), size_t(m->data.size())};
+        if (!mz_zip_writer_add_read_buf_callback(&z, name.constData(), readMemory, &src, mz_uint64(src.size), &now,
+                                                 nullptr, 0, level | MZ_ZIP_FLAG_WRITE_HEADER_SET_SIZE, nullptr, 0,
+                                                 nullptr, 0)) {
             good = false;
             break;
         }

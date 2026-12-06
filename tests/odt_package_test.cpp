@@ -6,6 +6,7 @@
 #include "ZipPackage.hpp"
 
 #include <QBuffer>
+#include <QFile>
 #include <QGuiApplication>
 #include <QImage>
 #include <QTemporaryDir>
@@ -27,6 +28,40 @@ void check(bool ok, const char *what, const QString &detail = QString())
         ++g_failures;
     }
 }
+// Walks a zip's local headers from the start, the way a strict reader
+// (LibreOffice 24.2) does: each entry must carry its sizes and CRC in the
+// local header (no data descriptor, general-purpose bit 3 clear), so the next
+// header follows the data directly, up to the central directory.
+bool plainLocalHeaders(const QByteArray &zip, QStringList *names, QString *why)
+{
+    auto u16 = [&](qsizetype at) { return quint16(uchar(zip[at])) | quint16(uchar(zip[at + 1])) << 8; };
+    auto u32 = [&](qsizetype at) { return quint32(u16(at)) | quint32(u16(at + 2)) << 16; };
+    qsizetype at = 0;
+    while (at + 30 <= zip.size() && u32(at) == 0x04034b50u) {
+        const quint16 flags = u16(at + 6);
+        const quint32 compressed = u32(at + 18);
+        const quint32 size = u32(at + 22);
+        const quint16 nameLen = u16(at + 26);
+        const quint16 extraLen = u16(at + 28);
+        const QString name = QString::fromUtf8(zip.mid(at + 30, nameLen));
+        if (flags & 0x0008) {
+            *why = name + QStringLiteral(": data descriptor (bit 3 set)");
+            return false;
+        }
+        if (size > 0 && compressed == 0) {
+            *why = name + QStringLiteral(": no compressed size in the local header");
+            return false;
+        }
+        *names << name;
+        at += 30 + nameLen + extraLen + compressed;
+    }
+    if (at + 4 > zip.size() || u32(at) != 0x02014b50u) {
+        *why = QStringLiteral("local headers don't lead to the central directory (offset %1)").arg(at);
+        return false;
+    }
+    return true;
+}
+
 QByteArray jpegBytes()
 {
     QImage img(64, 48, QImage::Format_RGB32);
@@ -176,6 +211,30 @@ int main(int argc, char **argv)
             jpgs += n.startsWith(QStringLiteral("Pictures/")) && ZipPackage::readMember(odt2, n) == jpg;
         }
         check(jpgs == 1, "re-save keeps the JPEG bytes");
+    }
+
+    // 1.24.1: a package strict readers accept (LibreOffice 24.2 refused
+    // every ODT from 1.18.0 to 1.24.0: miniz's add_mem wrote zero sizes and
+    // a data descriptor for each entry).
+    {
+        QTemporaryDir tmp;
+        QTextDocument doc;
+        QTextCursor(&doc).insertText(QStringLiteral("Plain local headers."));
+        const QString odt = tmp.filePath(QStringLiteral("plain.odt"));
+        QString err;
+        check(DocumentIo::save(&doc, odt, DocumentIo::Format::Odt, &err), "plain headers: save", err);
+        QFile f(odt);
+        const QByteArray zip = f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        QStringList names;
+        QString why;
+        check(plainLocalHeaders(zip, &names, &why), "every entry has its sizes in the local header, no descriptor",
+              why);
+        check(!names.isEmpty() && names.first() == QStringLiteral("mimetype")
+                  && zip.mid(30 + 8, 39) == QByteArrayLiteral("application/vnd.oasis.opendocument.text")
+                  && (quint16(uchar(zip[8])) | quint16(uchar(zip[9])) << 8) == 0,
+              "mimetype comes first, stored, readable at offset 38", names.join(QLatin1Char(',')));
+        check(names.contains(QStringLiteral("content.xml")) && names.contains(QStringLiteral("META-INF/manifest.xml")),
+              "the walk finds content.xml and the manifest", names.join(QLatin1Char(',')));
     }
 
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");

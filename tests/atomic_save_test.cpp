@@ -139,6 +139,39 @@ int main(int argc, char **argv)
         check(readAll(odt) == before, "writeToOdt zip failure: target untouched");
     }
 
+    // 1.24.1: the saved file (and the .bak) are flushed to the disk before
+    // the rename, and the folder after it. A disk that refuses the flush
+    // fails the save, leaving the target and its .bak as they were.
+    {
+        const QString path = dir + QStringLiteral("/synced.txt");
+        QTextDocument d;
+        d.setPlainText(QStringLiteral("first"));
+        int before = DocumentIo::Testing::diskSyncs();
+        err.clear();
+        check(DocumentIo::save(&d, path, DocumentIo::Format::Txt, &err), "sync: new file saved", err);
+        check(DocumentIo::Testing::diskSyncs() - before == 2, "sync: a new file flushes the file and its folder",
+              QString::number(DocumentIo::Testing::diskSyncs() - before));
+        d.setPlainText(QStringLiteral("second"));
+        before = DocumentIo::Testing::diskSyncs();
+        err.clear();
+        check(DocumentIo::save(&d, path, DocumentIo::Format::Txt, &err), "sync: replaced", err);
+        check(DocumentIo::Testing::diskSyncs() - before == 3, "sync: a replace flushes the file, the .bak and the folder",
+              QString::number(DocumentIo::Testing::diskSyncs() - before));
+
+        const QByteArray onDisk = readAll(path);
+        const QByteArray bak = readAll(DocumentIo::backupPath(path));
+        DocumentIo::Testing::setFailDiskSyncs(true);
+        d.setPlainText(QStringLiteral("third"));
+        err.clear();
+        check(!DocumentIo::save(&d, path, DocumentIo::Format::Txt, &err), "sync failure fails the save");
+        check(err.contains(QStringLiteral("flushed")), "sync failure has an error message", err);
+        DocumentIo::Testing::setFailDiskSyncs(false);
+        check(readAll(path) == onDisk, "sync failure: target untouched");
+        check(readAll(DocumentIo::backupPath(path)) == bak, "sync failure: .bak untouched");
+        check(leftovers(dir).isEmpty(), "sync failure: no temp files left", leftovers(dir).join(QLatin1Char(',')));
+        err.clear();
+    }
+
     // Write fails: the directory is read-only (skipped as root, who can write anyway).
     if (::geteuid() != 0) {
         const QString roDir = dir + QStringLiteral("/readonly");
