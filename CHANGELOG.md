@@ -3,6 +3,38 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.24.0] — unreleased
+
+Crash recovery and cursor memory ([design](docs/design/autosave.md)).
+
+- **Recovery copies.** While a document has unsaved changes, zwriter keeps a copy of it in a
+  private folder (`<AppLocalDataLocation>/recovery/<session>/`, 0700): 5 s after typing stops
+  and at least every 60 s during a long burst. The writer's own file is never written; only Save
+  does that, so *Don't Save* and git / LibreOffice workflows are unchanged. Markdown copies are
+  the bytes a save would write; everything else is kept as ODT with the same meta.xml /
+  styles.xml patch as a real save (`odtSavePatch()`, shared with `saveToPath()`). Copies are
+  deleted on Save, *Don't Save*, New / Open / switching chapter and a normal close. A copy that
+  can't be written is reported once in the status bar and retried.
+- **Restore after a crash.** At startup, copies whose window is gone (its `QLockFile` is free:
+  the process died) are offered in one dialog: **Restore / Discard… / Decide Later**. The first
+  restored document opens in this window with its original name, format, formatting and caret,
+  marked unsaved (closing asks "Save changes?"); each further one opens in a zwriter of its own
+  (`zwriter --recover <session>`); the windows zwriter starts for further files on its command
+  line get `--no-recovery-prompt`, so the question is asked once. If the original changed on
+  disk after the copy, Save goes
+  to Save As; if it is gone, the document comes back untitled. Claiming a copy takes its lock,
+  so two zwriters started together never both offer it. Copies older than 30 days are deleted.
+- **File → Keep Recovery Copies** (on by default, `recovery/enabled`) and **View → Restore
+  Cursor Position** (on by default, `cursors/restore`): reopening one of the last 100 files puts
+  the caret back.
+- `DocumentIo::save()` takes `keepBackup` (recovery copies make no `.bak`).
+- New `Recovery` (`src/Recovery.{hpp,cpp}`, no widgets), `RecoveryDialog` and
+  `src/MainWindowRecovery.cpp`. Tests: new `recovery_test` (manifest, sessions, locks, orphans,
+  pruning, cursor memory) and `mainwindow_test` group RC (copy timing, a simulated crash and
+  restore for ODT and Markdown, changed and missing originals, Later / Discard, the File menu
+  switch, typed-and-deleted, cursor memory, and the time a copy of a 150,000-word document
+  takes: 63 ms locally, budget 150 ms in Release builds).
+
 ## [1.23.0] — 2026-11-13
 
 In-app user guide.

@@ -530,6 +530,28 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_editor, &QTextEdit::currentCharFormatChanged, this,
             [this](const QTextCharFormat &) { syncFormatActions(); });
 
+    // Crash recovery (1.24.0): while there are unsaved changes, a copy of the
+    // document is kept in a private folder (never the writer's own file),
+    // Recovery::kIdleMs after typing stops and at least every kMaxMs.
+    if (!Recovery::disabledForProcess()) {
+        m_recovery = std::make_unique<Recovery::Session>();
+    }
+    m_recoveryIdleTimer = new QTimer(this);
+    m_recoveryIdleTimer->setObjectName(QStringLiteral("recoveryIdleTimer"));
+    m_recoveryIdleTimer->setSingleShot(true);
+    m_recoveryIdleTimer->setInterval(Recovery::kIdleMs);
+    connect(m_recoveryIdleTimer, &QTimer::timeout, this, [this]() { writeRecoveryCopy(); });
+    m_recoveryMaxTimer = new QTimer(this);
+    m_recoveryMaxTimer->setObjectName(QStringLiteral("recoveryMaxTimer"));
+    m_recoveryMaxTimer->setSingleShot(true);
+    m_recoveryMaxTimer->setInterval(Recovery::kMaxMs);
+    connect(m_recoveryMaxTimer, &QTimer::timeout, this, [this]() { writeRecoveryCopy(); });
+    connect(m_editor->document(), &QTextDocument::contentsChanged, this, [this]() {
+        if (!m_suppressDirty && !m_restoringCopy) {
+            scheduleRecoveryCopy();
+        }
+    });
+
     connect(m_findBar, &FindReplaceBar::findNext, this, &MainWindow::findNext);
     connect(m_findBar, &FindReplaceBar::findPrev, this, &MainWindow::findPrev);
     connect(m_findBar, &FindReplaceBar::replaceOne, this, &MainWindow::replaceOne);
@@ -729,6 +751,22 @@ void MainWindow::buildFileMenu()
     auto *saveAsAct = m_fileMenu->addAction(QStringLiteral("Save &As…"));
     saveAsAct->setShortcut(QKeySequence::SaveAs);
     connect(saveAsAct, &QAction::triggered, this, &MainWindow::fileSaveAs);
+
+    // 1.24.0: copies of unsaved work for crash recovery (never the file itself).
+    m_keepRecoveryAction = m_fileMenu->addAction(QStringLiteral("Keep Re&covery Copies"));
+    m_keepRecoveryAction->setObjectName(QStringLiteral("fileKeepRecovery"));
+    m_keepRecoveryAction->setCheckable(true);
+    m_keepRecoveryAction->setChecked(QSettings().value(QStringLiteral("recovery/enabled"), true).toBool());
+    m_keepRecoveryAction->setToolTip(QStringLiteral("While there are unsaved changes, keep a copy of them so they "
+                                                    "can be restored if zwriter doesn't close properly"));
+    connect(m_keepRecoveryAction, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("recovery/enabled"), on);
+        if (on) {
+            scheduleRecoveryCopy();
+        } else {
+            clearRecoveryCopy();
+        }
+    });
 
     m_fileMenu->addSeparator();
 
@@ -1302,6 +1340,14 @@ void MainWindow::buildViewMenu()
     m_pageGuidesAction->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G));
     m_pageGuidesAction->setToolTip(QStringLiteral("Toggle page margin guides (Ctrl+Alt+G)"));
     connect(m_pageGuidesAction, &QAction::triggered, this, &MainWindow::togglePageGuides);
+    // 1.24.0: reopened files put the caret back where it was.
+    m_restoreCursorAction = m_viewMenu->addAction(QStringLiteral("Restore &Cursor Position"));
+    m_restoreCursorAction->setObjectName(QStringLiteral("viewRestoreCursor"));
+    m_restoreCursorAction->setCheckable(true);
+    m_restoreCursorAction->setChecked(QSettings().value(QStringLiteral("cursors/restore"), true).toBool());
+    m_restoreCursorAction->setToolTip(QStringLiteral("Reopen files with the caret where you left it"));
+    connect(m_restoreCursorAction, &QAction::toggled, this,
+            [](bool on) { QSettings().setValue(QStringLiteral("cursors/restore"), on); });
 
     m_viewMenu->addSeparator();
 
@@ -2207,6 +2253,7 @@ void MainWindow::updateStats()
     if (inWord && (hasAlnum || !m_markdownMode)) {
         ++words;
     }
+    m_wordCount = words;
 
     // ~N min at kReadingWpm (documented assumption).
     const int minutes = (words == 0) ? 0 : qMax(1, (words + kReadingWpm - 1) / kReadingWpm);
@@ -2282,7 +2329,16 @@ void MainWindow::setCurrentFile(const QString &path, DocumentIo::Format format)
     m_metaDirty = false;
     captureCleanBaseline();
     updateWindowTitle();
-    if (!path.isEmpty()) {
+    // The document now matches its file (or is new and empty): no copy to keep.
+    m_unsavedRecovery = false;
+    m_recoveryConflict = false;
+    clearRecoveryCopy();
+    {
+        const QFileInfo onDisk(path);
+        m_originalMtime = !path.isEmpty() && onDisk.exists() ? onDisk.lastModified().toUTC() : QDateTime();
+        m_originalSize = !path.isEmpty() && onDisk.exists() ? onDisk.size() : -1;
+    }
+    if (!path.isEmpty() && !m_restoringCopy) { // a recovery copy is not a recent file
         addToRecentFiles(path);
     }
     if (m_preview) {
@@ -4312,6 +4368,9 @@ void MainWindow::captureDemoScreenshots(const QString &dir)
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     if (maybeSave()) {
+        // Saved, discarded or unchanged: nothing is left to recover.
+        clearRecoveryCopy();
+        rememberCursor();
         saveSettings();
         event->accept();
     } else {

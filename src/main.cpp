@@ -1,4 +1,5 @@
 #include "MainWindow.hpp"
+#include "Recovery.hpp"
 #include "UpdateManager.hpp"
 #include "version.hpp"
 
@@ -100,15 +101,25 @@ int main(int argc, char *argv[])
     QApplication::setWindowIcon(appIcon());
     registerBundledFonts();
 
-    // Command line: `zwriter [--capture-screenshots DIR] [FILE...]`. The desktop
-    // entry runs `zwriter %F`, so this is how a file manager hands us documents.
+    // Command line: `zwriter [--capture-screenshots DIR] [--recover SESSION] [FILE...]`.
+    // The desktop entry runs `zwriter %F`, so this is how a file manager hands
+    // us documents. --recover is how a restore of several kept copies opens
+    // each further one in a window of its own (MainWindow::offerRecovery()).
+    // --no-recovery-prompt: the windows this one starts for further files
+    // don't offer kept copies again (this window already did).
     QString captureDir;
+    QString recoverDir;
+    bool offerRecovery = true;
     QStringList files;
     const QStringList args = app.arguments();
     for (int i = 1; i < args.size(); ++i) {
         const QString &arg = args.at(i);
         if (arg == QLatin1String("--capture-screenshots") && i + 1 < args.size()) {
             captureDir = args.at(++i);
+        } else if (arg == QLatin1String("--recover") && i + 1 < args.size()) {
+            recoverDir = args.at(++i);
+        } else if (arg == QLatin1String("--no-recovery-prompt")) {
+            offerRecovery = false;
         } else if (arg.startsWith(QLatin1String("file:"))) {
             files << QUrl(arg).toLocalFile();
         } else if (!arg.startsWith(QLatin1Char('-'))) {
@@ -116,6 +127,8 @@ int main(int argc, char *argv[])
         }
     }
 
+    // Screenshots: no recovery copies, nothing offered.
+    Recovery::setDisabledForProcess(!captureDir.isEmpty());
     MainWindow window;
     if (!captureDir.isEmpty()) {
         window.resize(960, 700); // fixed size for reproducible screenshots
@@ -130,14 +143,26 @@ int main(int argc, char *argv[])
         zwriter::UpdateManager::instance().scheduleStartupCheck(&window);
     }
 
-    if (captureDir.isEmpty() && !files.isEmpty()) {
-        // First file opens in this window (after the event loop starts, so any
-        // error box has a visible parent); each further file gets its own window.
-        QTimer::singleShot(0, &window, [&window, files]() {
-            window.openExternalFile(files.first());
-            for (int i = 1; i < files.size(); ++i) {
+    if (captureDir.isEmpty()) {
+        // After the event loop starts, so any box has a visible parent. First,
+        // unsaved changes kept by a window that didn't close properly (1.24.0);
+        // then the files: the first in this window unless a restored document
+        // is already here, each further one in a window of its own.
+        QTimer::singleShot(0, &window, [&window, files, recoverDir, offerRecovery]() {
+            bool restored = false;
+            if (!recoverDir.isEmpty()) {
+                restored = window.restoreRecoverySession(recoverDir);
+            } else if (offerRecovery) {
+                restored = window.offerRecovery();
+            }
+            for (int i = 0; i < files.size(); ++i) {
+                if (i == 0 && !restored) {
+                    window.openExternalFile(files.first());
+                    continue;
+                }
                 QProcess::startDetached(QCoreApplication::applicationFilePath(),
-                                        {QFileInfo(files.at(i)).absoluteFilePath()});
+                                        {QStringLiteral("--no-recovery-prompt"),
+                                         QFileInfo(files.at(i)).absoluteFilePath()});
             }
         });
     }

@@ -14,6 +14,11 @@
 //   K  captions, PDF export with a picture, Markdown pictures into <name>.assets/
 //   G  with Page Guides on, typed text starts on the left guide and stays
 //      inside the guides in every theme, view, window width and sidebar state
+//   RC crash recovery (1.24.0): copies written after typing stops and during
+//      long bursts, never to the file; a crashed window's copy is offered,
+//      restored with its name, formatting, caret and unsaved state; Markdown
+//      byte for byte; changed / missing originals; Later / Discard; the File
+//      menu switch; cursor memory
 // Run: QT_QPA_PLATFORM=offscreen ctest --output-on-failure
 #include "DocumentIo.hpp"
 #include "Images.hpp"
@@ -45,6 +50,8 @@
 #include <QCheckBox>
 #include "PageSettingsDialog.hpp"
 #include "OutlinePane.hpp"
+#include "Recovery.hpp"
+#include "RecoveryDialog.hpp"
 #include "PageSetup.hpp"
 #include "Ruler.hpp"
 #include "SymbolDialog.hpp"
@@ -4225,6 +4232,465 @@ void testSettingsPersist()
     s.remove(QStringLiteral("window/state"));
 }
 
+
+// ---------------------------------------------------------------------------
+// RC  crash recovery and cursor memory (1.24.0, docs/design/autosave.md)
+// ---------------------------------------------------------------------------
+
+// Answers the first modal widget of type T that appears while it lives.
+template <typename T>
+struct ModalAnswer {
+    QTimer timer;
+    bool answered = false;
+    ModalAnswer(std::function<void(T *)> answer)
+    {
+        timer.setInterval(10);
+        QObject::connect(&timer, &QTimer::timeout, [this, answer] {
+            if (auto *w = qobject_cast<T *>(QApplication::activeModalWidget())) {
+                timer.stop();
+                answered = true;
+                answer(w);
+            }
+        });
+        timer.start();
+    }
+};
+
+// offerRecovery() with the dialog answered `choice`; *rows = rows it listed.
+bool offerAndChoose(MainWindow &w, RecoveryDialog::Choice choice, int *rows = nullptr)
+{
+    ModalAnswer<RecoveryDialog> answer([&](RecoveryDialog *d) {
+        if (rows) {
+            auto *list = d->findChild<QListWidget *>(QStringLiteral("recoveryList"));
+            *rows = list ? list->count() : -1;
+        }
+        d->choose(choice);
+    });
+    if (rows) {
+        *rows = 0;
+    }
+    return w.offerRecovery();
+}
+
+// Close the window answering "Save changes?" with Don't Save.
+bool closeDiscarding(MainWindow &w)
+{
+    qApp->setProperty("zwHoldPrompts", true);
+    ModalAnswer<QMessageBox> answer([](QMessageBox *box) {
+        for (QAbstractButton *b : box->buttons()) {
+            if (b->text().remove(QLatin1Char('&')).startsWith(QStringLiteral("Don"))) {
+                b->click();
+                return;
+            }
+        }
+        box->reject();
+    });
+    const bool closed = w.close();
+    qApp->setProperty("zwHoldPrompts", false);
+    return closed;
+}
+
+QByteArray readAll(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+void shortenRecoveryTimers(MainWindow &w, int idleMs, int maxMs)
+{
+    if (auto *t = w.findChild<QTimer *>(QStringLiteral("recoveryIdleTimer"))) {
+        t->setInterval(idleMs);
+    }
+    if (auto *t = w.findChild<QTimer *>(QStringLiteral("recoveryMaxTimer"))) {
+        t->setInterval(maxMs);
+    }
+}
+
+void dropOrphans()
+{
+    for (auto &o : Recovery::claimOrphans()) {
+        o.session->removeAll();
+    }
+}
+
+void typeAtEnd(QTextEdit *ed, const QString &text)
+{
+    ed->moveCursor(QTextCursor::End);
+    ed->textCursor().insertText(text);
+}
+
+// A Release build writes a recovery copy of a 150,000-word document in less
+// than this (measured; Debug / sanitizer builds only print the time).
+constexpr qint64 kRecoveryCopyBudgetMs = 150;
+
+void testRecovery(const QString &base, PromptWatcher &prompts)
+{
+    const QString root = base + QStringLiteral("/rc");
+    QDir().mkpath(root);
+    // A root of its own: windows of earlier groups left copies in theirs.
+    Recovery::setRootDirForTesting(root + QStringLiteral("/recovery"));
+
+    // A rich document: a heading and some bold text.
+    const QString notes = root + QStringLiteral("/notes.odt");
+    {
+        QTextDocument doc;
+        QTextCursor c(&doc);
+        QTextBlockFormat h;
+        h.setHeadingLevel(1);
+        c.setBlockFormat(h);
+        c.insertText(QStringLiteral("Storm"));
+        c.insertBlock(QTextBlockFormat());
+        QTextCharFormat bold;
+        bold.setFontWeight(QFont::Bold);
+        c.insertText(QStringLiteral("Thunder"), bold);
+        c.insertText(QStringLiteral(" rolled over the hills."), QTextCharFormat());
+        QString err;
+        DocumentIo::save(&doc, notes, DocumentIo::Format::Odt, &err);
+    }
+    const QByteArray notesOnDisk = readAll(notes);
+
+    // RC1: an edit writes a copy once typing stops; a long burst still gets one.
+    QString crashedDir;
+    QString textBeforeCrash;
+    int caretBeforeCrash = -1;
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        w->openExternalFile(notes);
+        waitMs(400);
+        shortenRecoveryTimers(*w, 150, 500);
+        QTextEdit *ed = editorOf(*w);
+        waitMs(250);
+        check(!w->hasRecoveryCopy(), "RC a document just opened has no copy");
+        typeAtEnd(ed, QStringLiteral(" Rain followed."));
+        waitMs(50);
+        check(!w->hasRecoveryCopy() && w->recoveryTimersActive(), "RC no copy while typing; one is scheduled");
+        waitMs(400);
+        check(w->hasRecoveryCopy(), "RC a copy is written once typing stops");
+        const QString manifestPath = w->recoverySessionDir() + QStringLiteral("/manifest.json");
+        const QByteArray before = readAll(manifestPath);
+        QElapsedTimer burst;
+        burst.start();
+        while (burst.elapsed() < 800) { // a key every 40 ms: the idle timer never fires
+            ed->textCursor().insertText(QStringLiteral("x"));
+            waitMs(40);
+        }
+        check(readAll(manifestPath) != before, "RC a long burst of typing still gets a copy (the maximum interval)");
+        ed->textCursor().deletePreviousChar(); // leave a little text
+        check(w->lastRecoveryCopyMs() >= 0, "RC copy time measured",
+              QStringLiteral("%1 ms").arg(w->lastRecoveryCopyMs()));
+
+        // The writer's own file is never written by a copy.
+        check(readAll(notes) == notesOnDisk, "RC the original file is untouched by copies");
+
+        // RC2: "crash" (the window goes without closeEvent).
+        QTextCursor c = ed->textCursor();
+        c.setPosition(8);
+        ed->setTextCursor(c);
+        w->writeRecoveryCopyNow();
+        textBeforeCrash = ed->toPlainText();
+        caretBeforeCrash = ed->textCursor().position();
+        crashedDir = w->recoverySessionDir();
+        w.reset();
+    }
+    check(QFile::exists(crashedDir + QStringLiteral("/document.odt")), "RC a crashed window leaves its copy");
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        waitMs(200);
+        int rows = 0;
+        const bool restored = offerAndChoose(*w, RecoveryDialog::Choice::Restore, &rows);
+        waitMs(300);
+        QTextEdit *ed = editorOf(*w);
+        check(restored && rows == 1, "RC startup offers the copy and restores it", QString::number(rows));
+        check(ed->toPlainText() == textBeforeCrash, "RC the restored text is what the window held",
+              ed->toPlainText());
+        bool hasBold = false;
+        for (QTextBlock b = ed->document()->begin(); b.isValid(); b = b.next()) {
+            for (auto it = b.begin(); !it.atEnd(); ++it) {
+                hasBold = hasBold || (it.fragment().charFormat().fontWeight() >= QFont::Bold
+                                      && it.fragment().text().contains(QStringLiteral("Thunder")));
+            }
+        }
+        check(hasBold, "RC formatting survives (bold)");
+        check(ed->textCursor().position() == caretBeforeCrash, "RC the caret is where it was",
+              QStringLiteral("%1 vs %2").arg(ed->textCursor().position()).arg(caretBeforeCrash));
+        check(w->windowTitle().startsWith(QStringLiteral("*notes.odt")), "RC the window has the original name, unsaved",
+              w->windowTitle());
+        check(!QFileInfo::exists(crashedDir), "RC the restored orphan is removed");
+        check(w->hasRecoveryCopy(), "RC the restored window keeps its own copy at once");
+        check(readAll(notes) == notesOnDisk, "RC restoring doesn't write the original file");
+        prompts.seen = 0;
+        const bool closed = w->close();
+        check(!closed && prompts.seen == 1, "RC closing a restored document asks to save",
+              QStringLiteral("closed=%1 prompts=%2").arg(closed).arg(prompts.seen));
+        QMetaObject::invokeMethod(w.get(), "fileSave");
+        waitMs(300);
+        check(!isDirty(*w) && !w->hasRecoveryCopy(), "RC Save writes the file and removes the copy",
+              w->windowTitle());
+        QTextDocument reread;
+        QString err;
+        DocumentIo::load(&reread, notes, &err);
+        check(reread.toPlainText() == textBeforeCrash, "RC the saved file has the restored text");
+        const QString dir = w->recoverySessionDir();
+        prompts.seen = 0;
+        check(w->close() && prompts.seen == 0, "RC a saved window closes without asking");
+        w.reset();
+        check(!QFileInfo::exists(dir), "RC a clean close leaves no session folder");
+    }
+
+    // RC3: Markdown copies are the bytes a real save would write (CRLF kept).
+    const QString draft = root + QStringLiteral("/draft.md");
+    writeFile(draft, "# Draft\r\n\r\nFirst line.\r\n");
+    QByteArray reference;
+    QString mdOrphan;
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        w->openExternalFile(draft);
+        waitMs(400);
+        QTextEdit *ed = editorOf(*w);
+        typeAtEnd(ed, QStringLiteral("Second line."));
+        waitMs(50);
+        w->writeRecoveryCopyNow();
+        QString err;
+        DocumentIo::save(ed->document(), root + QStringLiteral("/reference.md"), DocumentIo::Format::Markdown, &err);
+        reference = readAll(root + QStringLiteral("/reference.md"));
+        mdOrphan = w->recoverySessionDir();
+        w.reset();
+    }
+    check(readAll(mdOrphan + QStringLiteral("/document.md")) == reference && reference.contains("\r\n"),
+          "RC a Markdown copy has the bytes a save would write", QString::fromUtf8(reference));
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        waitMs(200);
+        check(offerAndChoose(*w, RecoveryDialog::Choice::Restore), "RC Markdown copy restored");
+        waitMs(300);
+        QString err;
+        DocumentIo::save(editorOf(*w)->document(), root + QStringLiteral("/after.md"), DocumentIo::Format::Markdown,
+                         &err);
+        check(readAll(root + QStringLiteral("/after.md")) == reference, "RC restored Markdown saves byte for byte");
+        check(w->windowTitle().startsWith(QStringLiteral("*draft.md")), "RC Markdown keeps its name and mode",
+              w->windowTitle());
+        const QString dir = w->recoverySessionDir();
+        check(closeDiscarding(*w), "RC Don't Save closes the restored window");
+        w.reset();
+        check(!QFileInfo::exists(dir) && Recovery::claimOrphans().empty(), "RC Don't Save leaves nothing to recover");
+        check(readAll(draft) == QByteArray("# Draft\r\n\r\nFirst line.\r\n"), "RC Don't Save left the file alone");
+    }
+
+    // RC4: the original changed on disk after the copy: Save never overwrites it.
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        w->openExternalFile(notes);
+        waitMs(400);
+        typeAtEnd(editorOf(*w), QStringLiteral(" Kept change."));
+        waitMs(50);
+        w->writeRecoveryCopyNow();
+        w.reset();
+    }
+    {
+        QTextDocument doc;
+        QTextCursor(&doc).insertText(QStringLiteral("Edited elsewhere."));
+        QString err;
+        DocumentIo::save(&doc, notes, DocumentIo::Format::Odt, &err);
+        QFile f(notes);
+        f.open(QIODevice::ReadWrite);
+        f.setFileTime(QDateTime::currentDateTime().addSecs(30), QFileDevice::FileModificationTime);
+    }
+    const QByteArray elsewhere = readAll(notes);
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        waitMs(200);
+        check(offerAndChoose(*w, RecoveryDialog::Choice::Restore), "RC changed original: copy restored");
+        check(w->statusBar()->currentMessage().contains(QStringLiteral("changed on disk")),
+              "RC the status bar says the file changed on disk", w->statusBar()->currentMessage());
+        bool askedWhere = false;
+        {
+            ModalAnswer<QFileDialog> where([&](QFileDialog *d) {
+                askedWhere = true;
+                d->reject();
+            });
+            QMetaObject::invokeMethod(w.get(), "fileSave"); // the info box: PromptWatcher closes it
+            waitMs(100);
+        }
+        check(askedWhere, "RC Save of a restored, changed file asks where (Save As)");
+        check(readAll(notes) == elsewhere, "RC the file changed elsewhere is not overwritten");
+        closeDiscarding(*w);
+    }
+
+    // RC5: the original is gone: restored as untitled.
+    const QString gone = root + QStringLiteral("/gone.txt");
+    writeFile(gone, "soon gone\n");
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        w->openExternalFile(gone);
+        waitMs(400);
+        typeAtEnd(editorOf(*w), QStringLiteral("and edited"));
+        waitMs(50);
+        w->writeRecoveryCopyNow();
+        w.reset();
+    }
+    QFile::remove(gone);
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        waitMs(200);
+        check(offerAndChoose(*w, RecoveryDialog::Choice::Restore), "RC missing original: copy restored");
+        check(w->windowTitle().startsWith(QStringLiteral("*untitled"))
+                  && editorOf(*w)->toPlainText().contains(QStringLiteral("and edited")),
+              "RC a document whose file is gone comes back untitled, with its text", w->windowTitle());
+        closeDiscarding(*w);
+    }
+
+    // RC6: Decide Later keeps the copy for next time; Discard deletes it.
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        waitMs(200);
+        typeAtEnd(editorOf(*w), QStringLiteral("An untitled thought."));
+        waitMs(50);
+        w->writeRecoveryCopyNow();
+        w.reset();
+    }
+    {
+        MainWindow w;
+        w.show();
+        int rows = 0;
+        check(!offerAndChoose(w, RecoveryDialog::Choice::Later, &rows) && rows == 1,
+              "RC Decide Later restores nothing", QString::number(rows));
+        check(!isDirty(w), "RC ... and the window stays empty");
+        check(!offerAndChoose(w, RecoveryDialog::Choice::Discard, &rows) && rows == 1,
+              "RC the copy is offered again after Decide Later; Discard", QString::number(rows));
+        check(Recovery::claimOrphans().empty(), "RC Discard deletes the copy");
+        w.close();
+    }
+    {
+        MainWindow w;
+        w.show();
+        bool shown = false;
+        ModalAnswer<RecoveryDialog> any([&](RecoveryDialog *d) {
+            shown = true;
+            d->choose(RecoveryDialog::Choice::Later);
+        });
+        w.offerRecovery();
+        check(!shown, "RC nothing to recover: no dialog");
+        w.close();
+    }
+
+    // RC7: File → Keep Recovery Copies off: no copies, the current one goes.
+    {
+        MainWindow w;
+        w.show();
+        shortenRecoveryTimers(w, 100, 300);
+        typeAtEnd(editorOf(w), QStringLiteral("Some words."));
+        waitMs(300);
+        check(w.hasRecoveryCopy(), "RC copies on by default");
+        auto *keep = w.findChild<QAction *>(QStringLiteral("fileKeepRecovery"));
+        check(keep && keep->isChecked(), "RC Keep Recovery Copies action, checked");
+        if (keep) {
+            keep->trigger();
+            check(!w.hasRecoveryCopy(), "RC turning it off deletes the copy");
+            typeAtEnd(editorOf(w), QStringLiteral(" More."));
+            waitMs(300);
+            check(!w.hasRecoveryCopy() && !QSettings().value(QStringLiteral("recovery/enabled")).toBool(),
+                  "RC off: no copy after typing, and the choice is saved");
+            keep->trigger();
+            waitMs(300);
+            check(w.hasRecoveryCopy(), "RC back on: the unsaved text gets a copy again");
+        }
+        closeDiscarding(w);
+    }
+
+    // RC8: typed and deleted again: nothing unsaved, no copy.
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        w->openExternalFile(draft);
+        waitMs(400);
+        shortenRecoveryTimers(*w, 100, 300);
+        QTextEdit *ed = editorOf(*w);
+        typeAtEnd(ed, QStringLiteral("z"));
+        waitMs(20);
+        ed->textCursor().deletePreviousChar();
+        waitMs(300);
+        check(!w->hasRecoveryCopy(), "RC typed and deleted again: no copy");
+        closeDiscarding(*w);
+    }
+
+    // RC9: the time a copy of a long document takes (one 150,000-word file).
+    {
+        MainWindow w;
+        w.show();
+        QString para;
+        for (int i = 0; i < 150; ++i) {
+            para += QStringLiteral("word%1 ").arg(i % 9);
+        }
+        QTextCursor c(editorOf(w)->document());
+        c.beginEditBlock();
+        for (int p = 0; p < 1000; ++p) {
+            c.insertText(para);
+            c.insertBlock();
+        }
+        c.endEditBlock();
+        waitMs(50);
+        qint64 ms = -1; // best of three: CI runners are noisy
+        for (int run = 0; run < 3; ++run) {
+            w.writeRecoveryCopyNow();
+            const qint64 t = w.lastRecoveryCopyMs();
+            ms = ms < 0 ? t : qMin(ms, t);
+        }
+        std::printf("INFO  RC copy of a 150,000-word document: %lld ms\n", static_cast<long long>(ms));
+#ifdef NDEBUG
+        check(ms >= 0 && ms < kRecoveryCopyBudgetMs, "RC a copy of a 150,000-word document is quick enough",
+              QStringLiteral("%1 ms (budget %2)").arg(ms).arg(kRecoveryCopyBudgetMs));
+#endif
+        closeDiscarding(w);
+    }
+    dropOrphans();
+
+    // RC10: cursor memory.
+    const QString other = root + QStringLiteral("/other.txt");
+    writeFile(other, "another file\n");
+    const QString story = root + QStringLiteral("/story.txt");
+    writeFile(story, "Once upon a time there was a long line of text.\n");
+    {
+        MainWindow w;
+        w.show();
+        w.openPathForTest(story);
+        QTextEdit *ed = editorOf(w);
+        QTextCursor c = ed->textCursor();
+        c.setPosition(17);
+        ed->setTextCursor(c);
+        w.openPathForTest(other);
+        w.openPathForTest(story);
+        check(ed->textCursor().position() == 17, "RC reopening a file puts the caret back",
+              QString::number(ed->textCursor().position()));
+        auto *restore = w.findChild<QAction *>(QStringLiteral("viewRestoreCursor"));
+        check(restore && restore->isChecked(), "RC Restore Cursor Position action, on by default");
+        if (restore) {
+            restore->trigger();
+            w.openPathForTest(other);
+            w.openPathForTest(story);
+            check(ed->textCursor().position() == 0, "RC off: files open at the top");
+            restore->trigger();
+        }
+        c.setPosition(40);
+        ed->setTextCursor(c);
+        w.openPathForTest(other);
+        writeFile(story, "Short.\n");
+        w.openPathForTest(story);
+        check(ed->textCursor().position() == 0, "RC a position past the end of a shorter file: the top",
+              QString::number(ed->textCursor().position()));
+        w.close();
+    }
+    Recovery::setRootDirForTesting(base + QStringLiteral("/recovery"));
+}
+
 int main(int argc, char **argv)
 {
     QTemporaryDir settingsDir;
@@ -4240,7 +4706,15 @@ int main(int argc, char **argv)
     QApplication::setOrganizationName(QStringLiteral("sbj-ee-test"));
     QApplication::setApplicationName(QStringLiteral("zwriter-mainwindow-test"));
 
+    // Recovery copies of the windows below go to the test's own folder.
+    Recovery::setRootDirForTesting(dataDir.path() + QStringLiteral("/recovery"));
+
     PromptWatcher prompts;
+    if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_RECOVERY")) { // quick local runs
+        testRecovery(dataDir.path(), prompts);
+        std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
+        return g_failures ? 1 : 0;
+    }
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_R1111")) { // quick local runs
         testRetest1111(dataDir.path());
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
@@ -4400,6 +4874,7 @@ int main(int argc, char **argv)
     testBigBookTimings(dataDir.path());
     testStyleFonts(dataDir.path());
     testHelpGuide();
+    testRecovery(dataDir.path(), prompts);
     testSettingsPersist();
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
