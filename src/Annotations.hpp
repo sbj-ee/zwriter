@@ -7,7 +7,6 @@
 
 class QTextDocument;
 class QTextCharFormat;
-class QTextEdit;
 class QPainter;
 class QPoint;
 class QRectF;
@@ -62,12 +61,15 @@ QString stripMarks(const QString &text);
 // Same, walking the document so only annotation marks (not every zero-width
 // space) are removed.
 QString plainTextWithoutComments(const QTextDocument *doc);
+// Document positions of the point marks.
+QList<int> markPositions(const QTextDocument *doc);
+// Remove the marks from a toRawText() string of `doc`, or from a clone of it.
+void removeMarks(const QTextDocument *doc, QString *rawText);
+void removeMarksFromClone(const QTextDocument *original, QTextDocument *clone);
 
 // Painted only (not stored): a light highlight on a range, a small mark at a
 // point comment. darkTheme picks a lighter veil on the dark page colours.
 QColor rangeShade(bool darkTheme);
 void paint(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme);
-// QEvent::ToolTip: show author, date and text. True if a tip was shown.
-bool handleToolTip(QTextEdit *editor, const QPoint &viewportPos, QWidget *tipParent);
 
 } // namespace Annotations

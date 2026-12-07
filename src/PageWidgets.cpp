@@ -26,6 +26,7 @@
 #include <QTextDocumentFragment>
 #include <QPainter>
 #include <QHelpEvent>
+#include <QToolTip>
 #include <QScrollBar>
 #include <QScopedValueRollback>
 #include <QtMath>
@@ -504,9 +505,12 @@ bool PageTextEdit::event(QEvent *event)
 {
     if (event->type() == QEvent::ToolTip) {
         auto *he = static_cast<QHelpEvent *>(event);
-        if (Annotations::handleToolTip(this, he->pos(), this)) {
+        const QString tip = Annotations::tooltipText(Annotations::at(document(), cursorForPosition(he->pos()).position()));
+        if (!tip.isEmpty()) {
+            QToolTip::showText(he->globalPos(), tip, this);
             return true;
         }
+        QToolTip::hideText();
     }
     return QTextEdit::event(event);
 }

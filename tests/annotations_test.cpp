@@ -4,6 +4,7 @@
 //   E  editing next to a comment leaves it valid and in the right place
 //   D  deleting the anchored text drops the comment (no orphan annotation-end)
 //   M  1.25.0 per-document margins and 1.27.0 named styles still survive
+//   P  text and paragraphs typed after a point comment do not join it
 //   T  Markdown and plain text skip comments
 // Run: QT_QPA_PLATFORM=offscreen ctest -R annotations --output-on-failure
 
@@ -180,10 +181,6 @@ void testRoundTrip(const QString &dir)
 
     check(DocumentIo::save(&d, out, DocumentIo::Format::Odt, &err), "R saved", err);
     const QString xml = xmlOf(out);
-    QFile dump(QStringLiteral("/tmp/annot-roundtrip-content.xml"));
-    if (dump.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        dump.write(xml.toUtf8());
-    }
     check(wellFormed(xml, &err), "R saved content.xml is well-formed ODF", err);
     check(annotationStarts(xml) == 2 && annotationEnds(xml) == 1,
           "R saved file has two comments and one range end",
@@ -323,16 +320,23 @@ void testMarginsAndStyles(const QString &dir)
 
     QSizeF size;
     bool landscape = false;
-    QMarginsF got, fallback(25.4, 25.4, 25.4, 25.4);
-    check(OdtMeta::readPageSizeFromOdt(path, &size, &landscape)
-              && qAbs(size.width() - 215.9) < 0.05 && qAbs(size.height() - 279.4) < 0.05,
-          "M page size is intact");
-    check(OdtMeta::readPageMarginsFromOdt(path, &got, fallback)
-              && qAbs(got.left() - 31.0) < 0.05 && qAbs(got.top() - 17.5) < 0.05
+    QMarginsF got(-1, -1, -1, -1);
+    const QMarginsF fallback(25.4, 25.4, 25.4, 25.4);
+    const bool sized = OdtMeta::readPageSizeFromOdt(path, &size, &landscape);
+    check(sized && qAbs(size.width() - 215.9) < 0.05 && qAbs(size.height() - 279.4) < 0.05,
+          "M page size is intact", QStringLiteral("%1 x %2 mm").arg(size.width()).arg(size.height()));
+    // Evaluate first: arguments of check() are not evaluated left to right.
+    const bool gotMargins = OdtMeta::readPageMarginsFromOdt(path, &got, fallback);
+    const QString marginText = QStringLiteral("%1 %2 %3 %4").arg(got.left()).arg(got.top()).arg(got.right()).arg(got.bottom());
+    check(gotMargins && qAbs(got.left() - 31.0) < 0.05 && qAbs(got.top() - 17.5) < 0.05
               && qAbs(got.right() - 22.0) < 0.05 && qAbs(got.bottom() - 41.0) < 0.05,
-          "M margins are intact",
-          QStringLiteral("%1 %2 %3 %4").arg(got.left()).arg(got.top()).arg(got.right()).arg(got.bottom()));
+          "M margins read back are 31 / 17.5 / 22 / 41 mm (left, top, right, bottom)", marginText);
     const QString styles = member(path, QStringLiteral("styles.xml"));
+    // The raw fo:margin-* values in the page layout, not only the reader's view.
+    check(styles.contains(QLatin1String("fo:margin-left=\"31.00mm\"")) && styles.contains(QLatin1String("fo:margin-top=\"17.50mm\""))
+              && styles.contains(QLatin1String("fo:margin-right=\"22.00mm\""))
+              && styles.contains(QLatin1String("fo:margin-bottom=\"41.00mm\"")),
+          "M styles.xml carries fo:margin-left/top/right/bottom 31 / 17.5 / 22 / 41 mm");
     check(countName(styles, "Title") == 1 && countName(styles, "Preformatted_20_Text") == 1
               && countName(styles, "zwPage") == 1,
           "M Title, Preformatted Text and the page layout are each defined once");
@@ -341,6 +345,46 @@ void testMarginsAndStyles(const QString &dir)
               && hasComment(xml, "__Annotation__point1", "A point comment")
               && wellFormed(xml, &err),
           "M both comments are still in the file", err);
+}
+
+// Text and paragraphs typed right after a point comment must not become part
+// of it (they inherit the mark's character format).
+void testAfterPoint(const QString &dir)
+{
+    const QString src = dir + QStringLiteral("/after-in.odt");
+    QString err;
+    check(writeOdt(src, kBody, &err), "P fixture", err);
+    QTextDocument d;
+    check(DocumentIo::load(&d, src, &err), "P loaded", err);
+    QTextCursor c(&d);
+    c.movePosition(QTextCursor::End);
+    c.insertText(QStringLiteral(" Typed after the comment."));
+    c.insertBlock();
+    c.insertText(QStringLiteral("A brand new paragraph."));
+    const QString out = dir + QStringLiteral("/after-out.odt");
+    check(DocumentIo::save(&d, out, DocumentIo::Format::Odt, &err), "P saved", err);
+    const QString xml = xmlOf(out);
+    check(wellFormed(xml, &err), "P well-formed", err);
+    check(annotationStarts(xml) == 2 && annotationEnds(xml) == 1,
+          "P still exactly two comments and one range end",
+          QStringLiteral("starts=%1 ends=%2").arg(annotationStarts(xml)).arg(annotationEnds(xml)));
+    // The point comment stays directly after "here." and before the typed text.
+    const int ann = xml.indexOf(QStringLiteral("office:name=\"__Annotation__point1\""));
+    const int typed = xml.indexOf(QStringLiteral("Typed after the comment."));
+    const int endAnn = xml.indexOf(QStringLiteral("</office:annotation>"), ann);
+    check(ann > 0 && typed > endAnn && endAnn > 0, "P the typed text follows the point comment");
+    check(visibleText(d).contains(QStringLiteral("A second paragraph ends here. Typed after the comment.\nA brand new paragraph.")),
+          "P the typed text is in the document", visibleText(d));
+    QTextDocument again;
+    check(DocumentIo::load(&again, out, &err), "P reopened", err);
+    const QList<Annotations::Data> anns = Annotations::all(&again);
+    check(anns.size() == 2, "P two comments after reopening", QString::number(anns.size()));
+    // And the in-memory list never counts the typed characters as an anchor.
+    int pointCount = 0;
+    for (const Annotations::Data &a : Annotations::all(&d)) {
+        pointCount += a.range ? 0 : 1;
+    }
+    check(pointCount == 1, "P the point comment is still one point", QString::number(pointCount));
 }
 
 void testPlainExport(const QString &dir)
@@ -381,6 +425,7 @@ int main(int argc, char **argv)
     testLibreOffice();
     testEditAndDelete(tmp.path());
     testMarginsAndStyles(tmp.path());
+    testAfterPoint(tmp.path());
     testPlainExport(tmp.path());
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures,
                 g_failures == 1 ? "" : "s");

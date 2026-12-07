@@ -2989,18 +2989,6 @@ bool restoreJpegPictures(QTextDocument *doc, ZipPackage::Package &pkg, QString *
     return true;
 }
 
-bool saveWithWriter(QTextDocument *doc, const QString &path, const QByteArray &fmt, QString *error)
-{
-    QTextDocumentWriter writer(path, fmt);
-    if (!writer.write(doc)) {
-        if (error) {
-            *error = QStringLiteral("Failed to write %1.").arg(path);
-        }
-        return false;
-    }
-    return true;
-}
-
 } // namespace
 
 QStringList headingFontFamilies()
@@ -3256,12 +3244,13 @@ QString markdownText(const QTextDocument *doc)
     }
     // toRawText(), not toPlainText(): the latter turns no-break spaces into
     // ordinary spaces, which would change the file.
-    // Annotation point marks (zero-width spaces) are dropped so comments do
-    // not leak into Markdown or plain-text saves.
-    QString text = Annotations::plainTextWithoutComments(doc);
-    if (eol != QLatin1String("\n")) {
-        text.replace(QLatin1Char('\n'), eol);
-    }
+    QString text = doc->toRawText();
+    Annotations::removeMarks(doc, &text); // comment anchors are not text
+    text.remove(QChar(0xFDD0)); // frame markers / objects (only from rich
+    text.remove(QChar(0xFDD1)); // documents saved as Markdown)
+    text.remove(QChar::ObjectReplacementCharacter);
+    text.replace(QChar::ParagraphSeparator, eol);
+    text.replace(QChar::LineSeparator, eol);
     return text;
 }
 
@@ -3315,6 +3304,18 @@ bool load(QTextDocument *doc, const QString &path, QString *error)
 
 namespace {
 
+bool saveWithWriter(QTextDocument *doc, const QString &path, const QByteArray &fmt, QString *error)
+{
+    QTextDocumentWriter writer(path, fmt);
+    if (!writer.write(doc)) {
+        if (error) {
+            *error = QStringLiteral("Failed to write %1.").arg(path);
+        }
+        return false;
+    }
+    return true;
+}
+
 // Writes `doc` in `format` to `path` (a fresh temp file), running zwriter's
 // ODT patches. Every failure is reported.
 bool writeFormat(QTextDocument *doc, const QString &path, Format format, QString *error)
@@ -3363,15 +3364,13 @@ bool writeFormat(QTextDocument *doc, const QString &path, Format format, QString
         return true;
     }
     if (format == Format::Txt) {
-        QFile file(path);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            return fail(QStringLiteral("Could not write %1.").arg(path));
+        if (!Annotations::present(doc)) {
+            return saveWithWriter(doc, path, QByteArrayLiteral("plaintext"), error);
         }
-        const QByteArray data = Annotations::plainTextWithoutComments(doc).toUtf8();
-        if (file.write(data) != data.size() || !file.flush()) {
-            return fail(QStringLiteral("Short write to %1.").arg(path));
-        }
-        return true;
+        // Comment anchors (zero-width marks) are not text: write a copy without them.
+        std::unique_ptr<QTextDocument> copy(doc->clone());
+        Annotations::removeMarksFromClone(doc, copy.get());
+        return saveWithWriter(copy.get(), path, QByteArrayLiteral("plaintext"), error);
     }
     QByteArray data;
     if (format == Format::Markdown) {
