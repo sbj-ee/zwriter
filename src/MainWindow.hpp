@@ -286,7 +286,7 @@ private:
     void applyTheme();
     void applyDocumentDefaults();
     QFont defaultDocumentFont() const; // the current mode's body font
-    QFont richDocumentFont() const;    // ODT/TXT/RTF: Courier-class 12 pt
+    QFont richDocumentFont() const;    // ODT/TXT/RTF: TeX Gyre Heros 12 pt
     QFont markdownFont() const;        // Markdown mode: iA Writer Duo
     // Markdown mode (.md / .markdown): plain-text editing with inline styling,
     // iA-style view defaults; rich formatting, tables, page breaks, headers/

@@ -3,6 +3,34 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.26.0] — 2026-12-06
+
+A sans-serif default body font.
+
+- **New ODT, TXT and RTF documents start in TeX Gyre Heros at 12 pt**, not Courier. The body font
+  is a family list, `TeX Gyre Heros`, `Helvetica Neue`, `Helvetica`, `Arial`, `Liberation Sans`,
+  `Nimbus Sans`, then the generic `sans-serif`, set with `QFont::setFamilies` and the sans-serif
+  style hint (`DocumentIo::defaultFontFamilies()`), so whichever face is installed is used. zwriter
+  does not bundle Heros (it is in TeX Live, Debian's `fonts-texgyre` and the GUST download). Saved
+  ODT files name it `TeX Gyre Heros`, so LibreOffice substitutes a sans where it is missing, and a
+  reopened file gets the same fallback list again. The header and footer font of the saved page
+  style follows, and RTF files declare it as a `\fswiss` font. The default size is still 12 pt.
+- **Existing documents keep their fonts.** Text stored as Courier New or Courier (every file
+  written before 1.26.0) reopens in Courier with its Courier-class fallbacks and saves back as
+  Courier; the fonts in a file's `meta.xml` (`zwriter:style-fonts`) and `styles.xml` are not
+  touched, and a face from another program is left as stored. A default you saved yourself in
+  Format → Styles… (*Save as default for new documents*) with a chosen Body face, Courier
+  included, is kept; only the built-in default changed. Markdown mode is unchanged (iA Writer
+  Duo, then Mono, then Courier-class faces).
+- Full Page view, print, print preview and PDF export lay the text out the same way as before, so
+  they still agree. A proportional face sets about 20 to 25 % more text on a line than 12 pt
+  Courier, so the same text takes fewer pages.
+- **Tests.** The font assertions (`stylefonts_test`, `symbols_test`, `regression_test`,
+  `mainwindow_test`, `markdown_test`) check the configured family list and the document font's
+  properties, not which face resolved, so they pass on machines (including CI runners) without
+  Heros. New: the default chain, a saved Courier default surviving, a Courier ODT reopening and
+  saving as Courier, a proportional-font pagination check, and the RTF font table.
+
 ## [1.25.1] — 2026-12-06
 
 Zorro-Z app icon, in the same family as zterminal and zmail.

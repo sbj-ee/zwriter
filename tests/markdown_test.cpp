@@ -418,7 +418,9 @@ void testThemeAndFonts()
     check(css.contains(QLatin1String("font-family: 'iA Writer Duo S'")) && !css.contains(QLatin1Char('@')),
           "T Markdown stylesheet uses the Duo face and resolves every token");
     const QString odtCss = Theme::styleSheet(Theme::colors(QStringLiteral("paper")), true, 12);
-    check(odtCss.contains(QLatin1String("font-family: 'Courier New'")), "T ODT stylesheet keeps Courier");
+    check(odtCss.contains(QLatin1String("font-family: 'TeX Gyre Heros', 'Helvetica Neue', 'Helvetica', 'Arial', "
+                                         "'Liberation Sans', 'Nimbus Sans', sans-serif")),
+          "T ODT stylesheet uses the TeX Gyre Heros chain (1.26.0)");
 
     QStringList families;
     for (const char *name : {"iAWriterDuoS-Regular", "iAWriterDuoS-Bold", "iAWriterDuoS-Italic",

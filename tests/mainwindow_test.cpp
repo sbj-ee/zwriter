@@ -3701,6 +3701,16 @@ void testStyleFonts(const QString &root)
     QApplication::processEvents();
     QTextEdit *ed = editorOf(w);
     check(w.styleFonts() == StyleFonts::builtinDefaults(), "SF a new document starts on the built-in fonts");
+    {
+        // 1.26.0: the built-in body font is TeX Gyre Heros 12 pt with its Helvetica-class chain.
+        // Asserts the configured list, not the resolved face: CI runners lack Heros.
+        const QFont body = ed->document()->defaultFont();
+        check(body.families() == DocumentIo::defaultFontFamilies() && body.families().value(0) == QLatin1String("TeX Gyre Heros")
+                  && body.families().last() == QLatin1String("sans-serif"),
+              "SF a new rich-text document's font is the TeX Gyre Heros chain", body.families().join(QLatin1Char(',')));
+        check(!body.fixedPitch() && qFuzzyCompare(body.pointSizeF(), 12.0), "SF ... 12 pt, not fixed pitch",
+              QStringLiteral("fixed %1 pt %2").arg(body.fixedPitch()).arg(body.pointSizeF()));
+    }
     QAction *styles = w.findChild<QAction *>(QStringLiteral("formatStyles"));
     check(styles && styles->isEnabled(), "SF Format > Styles… exists");
     QAction *h1 = nullptr;

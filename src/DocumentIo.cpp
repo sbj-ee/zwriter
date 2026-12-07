@@ -622,7 +622,7 @@ QString rtfPicture(const QTextDocument *doc, const QTextImageFormat &f)
 QString documentToRtf(const QTextDocument *doc)
 {
     const QFont base = doc->defaultFont();
-    const QString baseFamily = base.family().isEmpty() ? QStringLiteral("Courier New") : base.family();
+    const QString baseFamily = base.family().isEmpty() ? defaultFontFamilies().first() : base.family();
     const qreal basePt = base.pointSizeF() > 0 ? base.pointSizeF() : 12.0;
 
     QStringList fonts{baseFamily};
@@ -801,9 +801,15 @@ QString documentToRtf(const QTextDocument *doc)
         const bool mono = f == 0 ? base.fixedPitch() || baseFamily.contains(QLatin1String("Courier"))
                                  : fonts.at(f).contains(QLatin1String("Mono"))
                 || fonts.at(f).contains(QLatin1String("Courier"));
+        // RTF font family: modern = fixed pitch, swiss = sans (the default body
+        // face and its Helvetica-class relatives), nil = unknown.
+        const QString &name = fonts.at(f);
+        const bool sans = name.contains(QLatin1String("Heros")) || name.contains(QLatin1String("Helvetica"))
+            || name.contains(QLatin1String("Arial")) || name.contains(QLatin1String("Sans"))
+            || name == QLatin1String("sans-serif");
         fontTable += QStringLiteral("{\\f%1\\f%2\\fcharset0 %3;}")
                          .arg(f)
-                         .arg(mono ? QStringLiteral("modern") : QStringLiteral("nil"))
+                         .arg(mono ? QStringLiteral("modern") : sans ? QStringLiteral("swiss") : QStringLiteral("nil"))
                          .arg(rtfEscaped(fonts.at(f)));
     }
     return QStringLiteral("{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl%1}\n"
@@ -899,10 +905,22 @@ int headingLevelFromStyleName(const QString &name)
     return m.hasMatch() ? m.captured(1).toInt() : 0;
 }
 
-// CSS font-family list for a stored family. zwriter's Courier default is saved
-// as its first choice, "Courier New"; if that face isn't installed, fontconfig
-// would substitute something unrelated (e.g. Cousine) on reopen, so a Courier
-// family gets the same fallback chain the editor uses for new documents.
+bool isCourierFamily(const QString &f)
+{
+    return f.compare(QLatin1String("Courier New"), Qt::CaseInsensitive) == 0
+        || f.compare(QLatin1String("Courier"), Qt::CaseInsensitive) == 0;
+}
+
+bool isHerosFamily(const QString &f)
+{
+    return f.compare(QLatin1String("TeX Gyre Heros"), Qt::CaseInsensitive) == 0;
+}
+
+// CSS font-family list for a stored family. zwriter's default is saved as its
+// first choice ("TeX Gyre Heros" since 1.26.0, "Courier New" before); if that
+// face isn't installed, fontconfig would substitute something unrelated (e.g.
+// Cousine) on reopen, so these two families get the fallback chain the editor
+// uses for them.
 QString cssFontFamilies(const QString &family)
 {
     auto quoted = [](const QString &f) {
@@ -915,12 +933,12 @@ QString cssFontFamilies(const QString &family)
         return QStringLiteral("'%1'").arg(e);
     };
     QStringList out{quoted(family)};
-    if (family.compare(QLatin1String("Courier New"), Qt::CaseInsensitive) == 0
-        || family.compare(QLatin1String("Courier"), Qt::CaseInsensitive) == 0) {
-        for (const QString &f : defaultFontFamilies()) {
-            if (f.compare(family, Qt::CaseInsensitive) != 0) {
-                out.append(quoted(f));
-            }
+    const QStringList chain = isCourierFamily(family) ? monospaceFontFamilies()
+        : isHerosFamily(family)                       ? defaultFontFamilies()
+                                                      : QStringList();
+    for (const QString &f : chain) {
+        if (f.compare(family, Qt::CaseInsensitive) != 0) {
+            out.append(quoted(f));
         }
     }
     return out.join(QLatin1Char(','));
@@ -1281,7 +1299,7 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
         QString css;
         if (!info.fontFamily.isEmpty()) {
             // One family here: some Qt versions (6.4) mis-parse a quoted list
-            // on spans. The Courier fallback chain is restored after import.
+            // on spans. The fallback chain of a Heros or Courier run is restored after import.
             css += QStringLiteral("font-family:'%1';")
                        .arg(info.fontFamily.toHtmlEscaped().remove(QLatin1Char('\'')));
         }
@@ -1767,15 +1785,19 @@ void normaliseImportedBlocks(QTextDocument *doc)
         merge.setBlockFormat(keep);
     }
 
-    // 3) Courier text gets the full Courier-class fallback chain, so a file
-    //    saved as "Courier New" still shows a typewriter face where that font
-    //    is missing (fontconfig would otherwise pick e.g. Cousine or a sans).
-    const QStringList chain = defaultFontFamilies();
-    auto isCourier = [](const QString &f) {
-        return f.compare(QLatin1String("Courier New"), Qt::CaseInsensitive) == 0
-            || f.compare(QLatin1String("Courier"), Qt::CaseInsensitive) == 0;
+    // 3) Text saved as "TeX Gyre Heros" gets the Helvetica-class fallback chain,
+    //    and text saved as "Courier New" / "Courier" (every file zwriter wrote
+    //    before 1.26.0) the Courier-class one, so a machine without that face
+    //    still shows a similar one (fontconfig would otherwise pick e.g.
+    //    Cousine for Courier). Other faces are left exactly as stored.
+    const QStringList courierChain = monospaceFontFamilies();
+    const QStringList herosChain = defaultFontFamilies();
+    struct Run {
+        int pos;
+        int len;
+        bool courier;
     };
-    QList<QPair<int, int>> ranges;
+    QList<Run> ranges;
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
         for (auto it = b.begin(); !it.atEnd(); ++it) {
             const QTextFragment frag = it.fragment();
@@ -1783,17 +1805,17 @@ void normaliseImportedBlocks(QTextDocument *doc)
             const QFont font = cf.font();
             const QStringList fams = font.families();
             const QString first = fams.isEmpty() ? font.family() : fams.first();
-            if (isCourier(first) && fams.size() < 2) {
-                ranges.append({frag.position(), frag.length()});
+            if (fams.size() < 2 && (isCourierFamily(first) || isHerosFamily(first))) {
+                ranges.append({frag.position(), frag.length(), isCourierFamily(first)});
             }
         }
     }
-    for (const auto &r : std::as_const(ranges)) {
+    for (const Run &r : std::as_const(ranges)) {
         QTextCursor sel(doc);
-        sel.setPosition(r.first);
-        sel.setPosition(r.first + r.second, QTextCursor::KeepAnchor);
+        sel.setPosition(r.pos);
+        sel.setPosition(r.pos + r.len, QTextCursor::KeepAnchor);
         QTextCharFormat f;
-        f.setFontFamilies(chain);
+        f.setFontFamilies(r.courier ? courierChain : herosChain);
         sel.mergeCharFormat(f);
     }
     c.endEditBlock();
@@ -2848,6 +2870,30 @@ QStringList headingFontFamilies()
 }
 
 QStringList defaultFontFamilies()
+{
+    // TeX Gyre Heros first (a Helvetica clone, installed per user or bundled
+    // with TeX Live), then the faces nearest to it.
+    return {
+        QStringLiteral("TeX Gyre Heros"),
+        QStringLiteral("Helvetica Neue"),
+        QStringLiteral("Helvetica"),
+        QStringLiteral("Arial"),
+        QStringLiteral("Liberation Sans"),
+        QStringLiteral("Nimbus Sans"),
+        QStringLiteral("sans-serif"),
+    };
+}
+
+QFont defaultDocumentFont(qreal pointSize)
+{
+    QFont font;
+    font.setFamilies(defaultFontFamilies());
+    font.setStyleHint(QFont::SansSerif);
+    font.setPointSizeF(pointSize);
+    return font;
+}
+
+QStringList monospaceFontFamilies()
 {
     // Courier first, then Courier-class monospace faces.
     return {

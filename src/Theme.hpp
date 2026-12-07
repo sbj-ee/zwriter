@@ -45,7 +45,7 @@ struct ThemeColors
 // Per-view tweaks to the application stylesheet.
 struct StyleOptions
 {
-    // CSS font-family list for the editor; empty = the Courier-class default.
+    // CSS font-family list for the editor; empty = the sans default (TeX Gyre Heros chain).
     QString editorFontFamilies;
     // Markdown mode: a quieter, thinner status bar that blends into the page.
     bool slimStatusBar = false;

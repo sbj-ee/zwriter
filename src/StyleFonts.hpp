@@ -11,7 +11,7 @@
 // built-in defaults (what its text was formatted with). Unknown keys in a
 // stored map are ignored, missing keys fall back to the built-in entry.
 //
-// An empty family means "the built-in face": the Courier chain for Body Text,
+// An empty family means "the built-in face": the TeX Gyre Heros chain (Courier before 1.26.0) for Body Text,
 // the UI sans chain for headings, and "leave the face alone" for the named
 // styles (they never set one before 1.15.0).
 

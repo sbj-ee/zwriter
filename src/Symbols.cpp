@@ -239,9 +239,10 @@ bool isCodeContext(const QTextEdit *editor, const QTextCursor &cursor)
     if (family.isEmpty()) {
         return cf.fontFixedPitch(); // the document default font, unless marked fixed pitch
     }
-    // zwriter's body font is a Courier typewriter chain ("Courier New, Courier,
-    // … monospace"); that is prose, not code. Code is a run explicitly set in
-    // another monospace face (DejaVu Sans Mono, Consolas, Menlo …).
+    // zwriter's body font is prose, not code: TeX Gyre Heros since 1.26.0, and
+    // the Courier typewriter chain ("Courier New, Courier, … monospace") of
+    // every older document. Code is a run explicitly set in another monospace
+    // face (DejaVu Sans Mono, Consolas, Menlo …).
     const QString base = editor ? editor->document()->defaultFont().family() : QString();
     if (family.compare(base, Qt::CaseInsensitive) == 0 || family.startsWith(QLatin1String("Courier"), Qt::CaseInsensitive)) {
         return false;

@@ -14,6 +14,19 @@
 #include <cstdio>
 
 namespace {
+// The 1.26.0 default body font (DocumentIo::defaultDocumentFont(); this test
+// doesn't link DocumentIo, and stylefonts_test asserts the list itself).
+QFont herosFont()
+{
+    QFont f;
+    f.setFamilies({QStringLiteral("TeX Gyre Heros"), QStringLiteral("Helvetica Neue"), QStringLiteral("Helvetica"),
+                   QStringLiteral("Arial"), QStringLiteral("Liberation Sans"), QStringLiteral("Nimbus Sans"),
+                   QStringLiteral("sans-serif")});
+    f.setStyleHint(QFont::SansSerif);
+    f.setPointSize(12);
+    return f;
+}
+
 int g_failures = 0;
 void check(bool ok, const char *what, const QString &detail = QString())
 {
@@ -197,11 +210,30 @@ void testMath()
         check(!typeOperator(&ed, QLatin1Char('=')), "no replacement in fixed-pitch text");
     }
     {
-        // zwriter's own default font (Courier) is not "code".
+        // zwriter's own default font (TeX Gyre Heros since 1.26.0, a proportional
+        // sans) is not "code". Whichever face of the chain is installed: only the
+        // configured list matters here.
+        QTextEdit ed;
+        ed.document()->setDefaultFont(herosFont());
+        type(ed, QStringLiteral("V >"));
+        check(typeOperator(&ed, QLatin1Char('=')), "document default sans font (TeX Gyre Heros) replaces");
+    }
+    {
+        // Documents written before 1.26.0 are set in Courier: that is still prose.
         QTextEdit ed;
         ed.document()->setDefaultFont(QFont(QStringLiteral("Courier"), 12));
         type(ed, QStringLiteral("V >"));
-        check(typeOperator(&ed, QLatin1Char('=')), "document default monospace font still replaces");
+        check(typeOperator(&ed, QLatin1Char('=')), "legacy Courier document font still replaces");
+    }
+    {
+        // A run the writer sets in TeX Gyre Heros explicitly is prose too.
+        QTextEdit ed;
+        QTextCharFormat heros;
+        heros.setFontFamilies(herosFont().families());
+        QTextCursor c = ed.textCursor();
+        c.insertText(QStringLiteral("V >"), heros);
+        ed.setTextCursor(c);
+        check(!isCodeContext(&ed, c) && typeOperator(&ed, QLatin1Char('=')), "an explicit TeX Gyre Heros run is not code");
     }
     check(autoReplaceEnabled(), "auto-replace on by default");
     setAutoReplaceEnabled(false);

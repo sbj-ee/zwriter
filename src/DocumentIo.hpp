@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFont>
 #include <QString>
 #include <QStringList>
 
@@ -31,10 +32,20 @@ QString openFilter();
 QString saveFilter();
 Format formatFromFilter(const QString &selectedFilter, const QString &pathHint);
 
-// The document font's family list: Courier, then Courier-class monospace faces.
+// The body font of a new ODT / TXT / RTF document (1.26.0): TeX Gyre Heros, then
+// the Helvetica-class faces (Helvetica Neue, Helvetica, Arial, Liberation Sans,
+// Nimbus Sans), then the generic "sans-serif". The first entry is the name
+// written into saved files; the rest only matter where it isn't installed.
 QStringList defaultFontFamilies();
+// The pre-1.26 body font: Courier, then Courier-class monospace faces. Still
+// the fallback chain for a reopened document whose text is set in Courier, and
+// the last resort of Markdown mode (iA Writer Duo / Mono come first there).
+QStringList monospaceFontFamilies();
+// A new document's body font: defaultFontFamilies() as a QFont family list,
+// with the sans-serif style hint, so whichever face is installed is used.
+QFont defaultDocumentFont(qreal pointSize = 12.0);
 // The face headings use (Heading 1-3, and a new chapter's title): the
-// application's UI sans face, then common sans faces. Body text stays Courier.
+// application's UI sans face, then common sans faces.
 QStringList headingFontFamilies();
 
 // zwriter's table look (Insert Table, reopened ODT/RTF tables): a single

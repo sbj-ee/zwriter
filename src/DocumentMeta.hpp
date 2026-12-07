@@ -44,7 +44,7 @@ struct OdtPageStyle {
     QSizeF sheetMm{210.0, 297.0}; // oriented sheet size
     QMarginsF marginsMm{25.4, 25.4, 25.4, 25.4};
     bool landscape = false;
-    QString fontFamily = QStringLiteral("Courier New"); // header/footer font
+    QString fontFamily = QStringLiteral("TeX Gyre Heros"); // header/footer font
     qreal fontPointSize = 10.0;
 };
 
