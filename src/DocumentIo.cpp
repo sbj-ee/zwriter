@@ -2814,6 +2814,19 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
     if (anyToc && source && !patchRestoredTocs(root, doc, source)) {
         return fail(QStringLiteral("could not restore the table of contents"));
     }
+    // Qt's writer indents child elements of a span ("\n          <text:s/>"): in a
+    // paragraph that whitespace would read as a stray space in other readers
+    // (it matters in code, where every space counts). A whitespace-only text
+    // node with a line break is never content: drop it.
+    OdfXml::forEachElement(root, [](OdfXml::Node &n) {
+        if (!n.isElement(QStringLiteral("text:p")) && !n.isElement(QStringLiteral("text:h"))
+            && !n.isElement(QStringLiteral("text:span"))) {
+            return;
+        }
+        std::erase_if(n.children, [](const OdfXml::Node &c) {
+            return c.kind == OdfXml::Node::Text && c.text.contains(QLatin1Char('\n')) && c.text.trimmed().isEmpty();
+        });
+    });
     pkg.setMember(QStringLiteral("content.xml"), OdfXml::serialize(root));
     if (!namedStyles.isEmpty() || !codeSpanStyles.isEmpty()) {
         // styles.xml with the named styles (LibreOffice lists them by name),

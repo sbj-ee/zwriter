@@ -566,6 +566,7 @@ if(ZWRITER_BUILD_TESTS)
   # the spell-check exemption, the shaded print copy, the monospace faces.
   add_executable(codeblock_test
     tests/codeblock_test.cpp
+    src/DocumentMeta.cpp
     src/DocumentIo.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
@@ -576,7 +577,7 @@ if(ZWRITER_BUILD_TESTS)
     src/MarkdownSyntax.cpp
     src/Theme.cpp
   )
-  target_include_directories(codeblock_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_include_directories(codeblock_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
   target_link_libraries(codeblock_test PRIVATE Qt6::Widgets)
   add_test(NAME codeblock COMMAND codeblock_test)
   set_tests_properties(codeblock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

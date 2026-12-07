@@ -11,6 +11,7 @@
 // Run: QT_QPA_PLATFORM=offscreen ctest -R codeblock --output-on-failure
 
 #include "DocumentIo.hpp"
+#include "DocumentMeta.hpp"
 #include "ParagraphStyles.hpp"
 #include "PrintLayout.hpp"
 #include "StyleFonts.hpp"
@@ -99,8 +100,10 @@ void testRoundTrip(const QString &dir)
     check(content.contains(QLatin1String("style:parent-style-name=\"Source_20_Text\"")),
           "R the code span derives from Source Text");
     check(content.contains(QLatin1String("<text:tab/>")), "R a tab is text:tab");
-    check(content.contains(QLatin1String("text:c=\"3\"")) && content.contains(QLatin1String("text:c=\"4\"")),
-          "R runs of spaces are text:s with a count (3 and 4)");
+    // Qt writes a run as one plain space plus text:s for the rest: 3 spaces
+    // are " <text:s text:c=\"2\"/>", 4 spaces a leading <text:s text:c=\"4\"/>.
+    check(content.contains(QLatin1String("text:c=\"2\"")) && content.contains(QLatin1String("text:c=\"4\"")),
+          "R runs of spaces are text:s with a count");
     check(styles.contains(QLatin1String("style:name=\"Preformatted_20_Text\""))
               && styles.contains(QLatin1String("style:display-name=\"Preformatted Text\"")),
           "R styles.xml defines Preformatted Text");
@@ -253,6 +256,111 @@ bool shadedRange(const QTextBlock &b)
         }
     }
     return false;
+}
+
+// The patch MainWindow saves with: styles.xml is rebuilt with the page layout.
+bool saveWithPage(QTextDocument *d, const QString &path, const OdtPageStyle &ps, const DocumentMeta &meta, QString *err)
+{
+    return DocumentIo::save(d, path, DocumentIo::Format::Odt, err, [meta, ps](const QString &temp, QString *e) {
+        QString metaErr;
+        const bool good = OdtMeta::writeToOdt(temp, meta, &metaErr, ps);
+        if (!good && e) {
+            *e = metaErr;
+        }
+        return good;
+    });
+}
+
+// M: the page layout (size, per-document margins, header/footer) and the code
+// styles share styles.xml; neither may drop the other.
+void testMargins(const QString &dir)
+{
+    DocumentMeta meta;
+    meta.ensureDefaults();
+    OdtPageStyle ps;
+    ps.sheetMm = QSizeF(215.9, 279.4);
+    ps.marginsMm = QMarginsF(31.0, 17.5, 22.0, 41.0); // left, top, right, bottom
+    const QMarginsF fb(25.4, 25.4, 25.4, 25.4);
+    QString err;
+    for (const bool withBand : {false, true}) {
+        DocumentMeta m = meta;
+        if (withBand) {
+            m.headerCenter = QStringLiteral("Header");
+            m.footerCenter = QStringLiteral("{page}");
+        }
+        QTextDocument plain;
+        plain.setPlainText(QStringLiteral("no code here"));
+        const QString pPath = dir + QStringLiteral("/m-plain.odt");
+        QTextDocument code;
+        fill(&code);
+        const QString cPath = dir + QStringLiteral("/m-code.odt");
+        check(saveWithPage(&plain, pPath, ps, m, &err) && saveWithPage(&code, cPath, ps, m, &err), "M saved with margins", err);
+
+        QSizeF size;
+        bool landscape = false;
+        QMarginsF got, ref;
+        const bool sized = OdtMeta::readPageSizeFromOdt(cPath, &size, &landscape);
+        check(sized && qAbs(size.width() - 215.9) < 0.05 && qAbs(size.height() - 279.4) < 0.05 && !landscape,
+              withBand ? "M page size intact (header/footer on)" : "M page size intact",
+              QStringLiteral("%1 x %2 mm").arg(size.width()).arg(size.height()));
+        check(OdtMeta::readPageMarginsFromOdt(cPath, &got, fb) && OdtMeta::readPageMarginsFromOdt(pPath, &ref, fb),
+              "M margins read back");
+        auto same = [](const QMarginsF &a, const QMarginsF &b) {
+            return qAbs(a.left() - b.left()) < 0.05 && qAbs(a.top() - b.top()) < 0.05 && qAbs(a.right() - b.right()) < 0.05
+                && qAbs(a.bottom() - b.bottom()) < 0.05;
+        };
+        check(same(got, ps.marginsMm) && same(got, ref),
+              withBand ? "M margins with a Code Block equal the margins without one (header/footer on)"
+                       : "M margins with a Code Block are the ones set (left 31, top 17.5, right 22, bottom 41 mm)",
+              QStringLiteral("%1 %2 %3 %4").arg(got.left()).arg(got.top()).arg(got.right()).arg(got.bottom()));
+
+        bool ok = false;
+        const QString styles = QString::fromUtf8(ZipPackage::readMember(cPath, QStringLiteral("styles.xml"), &ok));
+        check(styles.contains(QLatin1String("style:name=\"zwPage\"")) && styles.contains(QLatin1String("fo:margin-left=\"31.00mm\"")),
+              "M styles.xml still has the zwPage layout and its margins");
+        check(styles.contains(QLatin1String("style:name=\"Preformatted_20_Text\"")) && styles.contains(QLatin1String("style:name=\"Source_20_Text\"")),
+              "M ... and the Preformatted Text / Source Text styles");
+        const QString manifest = QString::fromUtf8(ZipPackage::readMember(cPath, QStringLiteral("META-INF/manifest.xml"), &ok));
+        check(manifest.contains(QLatin1String("styles.xml")) && manifest.contains(QLatin1String("meta.xml")),
+              "M manifest lists styles.xml and meta.xml");
+        QTextDocument back;
+        check(DocumentIo::load(&back, cPath, &err) && back.toPlainText() == code.toPlainText()
+                  && ParagraphStyles::isCodeBlock(back.findBlockByNumber(2).blockFormat()),
+              "M the document reopens with its Code Block", err);
+    }
+}
+
+// W: whitespace at the edges of a code span in the middle of a paragraph, and
+// a run of spaces and a tab inside it, survive the XML writer untouched.
+void testSpanWhitespace(const QString &dir)
+{
+    const QString span = QStringLiteral("  a\tb   c  ");
+    QTextDocument d;
+    QTextCursor c(&d);
+    c.insertText(QStringLiteral("x"));
+    c.insertText(span, ParagraphStyles::codeSpanFormat(true));
+    c.insertText(QStringLiteral("y"), QTextCharFormat());
+    const QString path = dir + QStringLiteral("/span.odt");
+    QString err;
+    check(DocumentIo::save(&d, path, DocumentIo::Format::Odt, &err), "W saved", err);
+    bool ok = false;
+    const QString content = QString::fromUtf8(ZipPackage::readMember(path, QStringLiteral("content.xml"), &ok));
+    // No indentation text inside the paragraph: the only text nodes are content.
+    const int p0 = content.indexOf(QLatin1String("<text:p"));
+    const QString body = content.mid(p0, content.indexOf(QLatin1String("</text:p>"), p0) - p0);
+    check(!body.contains(QLatin1Char('\n')), "W no line break or indentation inside the paragraph", body);
+    QTextDocument back;
+    check(DocumentIo::load(&back, path, &err), "W reopened", err);
+    check(back.toPlainText() == QStringLiteral("x") + span + QStringLiteral("y"), "W text identical after the round trip",
+          QString(back.toPlainText()).replace(QLatin1Char('\t'), QLatin1String("<TAB>")));
+    QString codeText;
+    for (auto it = back.begin().begin(); !it.atEnd(); ++it) {
+        if (ParagraphStyles::isCodeSpan(it.fragment().charFormat())) {
+            codeText += it.fragment().text();
+        }
+    }
+    check(codeText == span, "W the span is exactly the typed text, edges included",
+          QString(codeText).replace(QLatin1Char('\t'), QLatin1String("<TAB>")));
 }
 
 void testSpelling()
@@ -408,6 +516,8 @@ int main(int argc, char **argv)
     QTemporaryDir tmp;
     testRoundTrip(tmp.path());
     testLibreOffice(tmp.path());
+    testMargins(tmp.path());
+    testSpanWhitespace(tmp.path());
     testSpelling();
     testPrint();
     testFaces();
