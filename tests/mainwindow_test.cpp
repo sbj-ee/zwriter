@@ -42,6 +42,7 @@
 #include <QHash>
 #include <QScrollBar>
 #include "ParagraphStyles.hpp"
+#include "PrintLayout.hpp"
 #include "StyleFonts.hpp"
 #include "StylesDialog.hpp"
 #include "BookExport.hpp"
@@ -3212,6 +3213,213 @@ void testSubSuperscript(const QString &root)
     ed->document()->setModified(false);
 }
 
+
+// 1.27.0: Code Block (Ctrl+Alt+C) and inline Code (Ctrl+Shift+C): actions,
+// toggling, the face, shading that follows the theme, smart quotes off in code,
+// and the save/reopen. Writes light/dark screenshots when ZW_SHOT_DIR is set.
+void testCodeBlock(const QString &root)
+{
+    const QString shots = qEnvironmentVariable("ZW_SHOT_DIR");
+    {
+        QSettings s;
+        s.setValue(QStringLiteral("view/fullPageView"), false);
+        s.setValue(QStringLiteral("view/smartQuotes"), false);
+        s.sync();
+    }
+    MainWindow w;
+    w.resize(1000, 640);
+    w.show();
+    QApplication::processEvents();
+    QTextEdit *ed = editorOf(w);
+    QAction *blk = w.codeBlockAction();
+    QAction *spn = w.codeSpanAction();
+    check(blk && spn && blk->isCheckable() && spn->isCheckable(), "CB code actions exist and are checkable");
+    check(blk->shortcuts() == QList<QKeySequence>{QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C)}, "CB Code Block is Ctrl+Alt+C");
+    check(spn->shortcuts() == QList<QKeySequence>{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C)}, "CB Code is Ctrl+Shift+C");
+    {
+        QHash<QString, int> seen;
+        for (QAction *a : w.findChildren<QAction *>()) {
+            for (const QKeySequence &k : a->shortcuts()) {
+                seen[k.toString()] += (a->objectName().isEmpty() ? 0 : 1);
+            }
+        }
+        check(seen.value(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C).toString()) == 1
+                  && seen.value(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C).toString()) == 1,
+              "CB neither code shortcut is bound twice");
+    }
+    // Both are in the Format menu.
+    bool inMenu = false;
+    for (QAction *a : w.menuBar()->actions()) {
+        if (a->menu() && a->text() == QLatin1String("F&ormat")) {
+            inMenu = a->menu()->actions().contains(blk) && a->menu()->actions().contains(spn);
+        }
+    }
+    check(inMenu, "CB Format menu lists Code and Code Block");
+
+    ed->setFocus();
+    { QTextCursor c(ed->document()); c.select(QTextCursor::Document); c.removeSelectedText(); }
+    ed->document()->clearUndoRedoStacks();
+    QTest::keyClicks(ed, QStringLiteral("Run "));
+    QTest::keyClick(ed, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+    check(spn->isChecked(), "CB Ctrl+Shift+C turns inline Code on");
+    QTest::keyClicks(ed, QStringLiteral("make -j4 >="));
+    check(ed->toPlainText().endsWith(QStringLiteral("make -j4 >=")), "CB no math replacement inside inline Code", ed->toPlainText());
+    spn->trigger();
+    check(!spn->isChecked(), "CB inline Code off again");
+    QTest::keyClicks(ed, QStringLiteral(" then:"));
+    QTest::keyClick(ed, Qt::Key_Return);
+    QTest::keyClick(ed, Qt::Key_C, Qt::ControlModifier | Qt::AltModifier);
+    check(blk->isChecked(), "CB Ctrl+Alt+C turns Code Block on");
+    QTest::keyClicks(ed, QStringLiteral("if (a >= b) {"));
+    QTest::keyClick(ed, Qt::Key_Return);
+    QTest::keyClicks(ed, QStringLiteral("    puts(\"hi\");  // two spaces"));
+    QTest::keyClick(ed, Qt::Key_Return);
+    QTest::keyClicks(ed, QStringLiteral("}"));
+    check(ed->toPlainText().contains(QStringLiteral("if (a >= b) {\n    puts(\"hi\");  // two spaces\n}")),
+          "CB code typed verbatim: no >= or quote replacement, spaces kept", ed->toPlainText());
+    {
+        // Smart quotes on: still straight in code, curly in prose.
+        QMetaObject::invokeMethod(&w, "toggleSmartQuotes");
+        QTest::keyClicks(ed, QStringLiteral(" \"x\""));
+        check(ed->toPlainText().endsWith(QStringLiteral("\"x\"")), "CB smart quotes stay straight in a Code Block",
+              ed->toPlainText().right(8));
+        QMetaObject::invokeMethod(&w, "toggleSmartQuotes"); // back off
+        for (int i = 0; i < 4; ++i) {
+            QTest::keyClick(ed, Qt::Key_Backspace);
+        }
+    }
+    QTextBlock last = ed->document()->lastBlock();
+    check(ParagraphStyles::isCodeBlock(last.blockFormat()) && ParagraphStyles::isCodeBlock(last.previous().blockFormat()),
+          "CB typed lines are Code Block paragraphs");
+    const QString face = ed->document()->findBlockByNumber(1).charFormat().fontFamilies().toStringList().value(0);
+    check(face == DocumentIo::monospaceFontFamilies().first(), "CB Code Block uses the monospace chain's first face", face);
+    QTest::keyClick(ed, Qt::Key_Return);
+    QTest::keyClick(ed, Qt::Key_C, Qt::ControlModifier | Qt::AltModifier);
+    check(!blk->isChecked() && !ParagraphStyles::isCodeBlock(ed->document()->lastBlock().blockFormat()),
+          "CB Ctrl+Alt+C again returns to Body Text");
+    const QString back = ed->document()->lastBlock().charFormat().fontFamilies().toStringList().value(0);
+    check(back != DocumentIo::monospaceFontFamilies().first(), "CB the body face is restored", back);
+    QTest::keyClicks(ed, QStringLiteral("Done."));
+
+    // The toggles follow the caret.
+    QTextCursor cc = ed->textCursor();
+    cc.setPosition(ed->document()->findBlockByNumber(2).position() + 3);
+    ed->setTextCursor(cc);
+    QApplication::processEvents();
+    // A Code Block is code already, so Code reads checked there too (and is a no-op).
+    check(blk->isChecked() && spn->isChecked(), "CB caret in a Code Block checks Code Block and Code");
+    spn->trigger();
+    check(ParagraphStyles::isCodeBlock(ed->textCursor().blockFormat()) && blk->isChecked() && spn->isChecked(),
+          "CB Code inside a Code Block changes nothing");
+    cc.setPosition(5);
+    ed->setTextCursor(cc);
+    QApplication::processEvents();
+    check(!blk->isChecked() && spn->isChecked(), "CB caret in inline code checks Code");
+
+    // Shading follows the theme (painted, not stored) and print copies match it.
+    for (const QString &theme : {QStringLiteral("paper"), QStringLiteral("dark")}) {
+        QMetaObject::invokeMethod(&w, theme == QLatin1String("dark") ? "setThemeDark" : "setThemePaper");
+        QApplication::processEvents();
+        QTest::qWait(150);
+        cc.setPosition(0);
+        ed->setTextCursor(cc);
+        QApplication::processEvents();
+        // Measure on the window grab (what the user sees), on the code block's middle row.
+        const QImage img = w.grab().toImage();
+        const QTextBlock cb = ed->document()->findBlockByNumber(2);
+        const QRectF br = ed->document()->documentLayout()->blockBoundingRect(cb);
+        const QPoint origin = ed->viewport()->mapTo(&w, QPoint(0, 0));
+        const QPoint vp(origin.x() + ed->viewport()->width() / 2, origin.y() + int(br.center().y()) - ed->verticalScrollBar()->value());
+        const QColor pageBg = img.pixelColor(2, vp.y());
+        int x0 = -1, x1 = -1;
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor px = img.pixelColor(x, vp.y());
+            const int d = qMax(qAbs(px.red() - pageBg.red()), qMax(qAbs(px.green() - pageBg.green()), qAbs(px.blue() - pageBg.blue())));
+            if (d >= 3 && d <= 40) {
+                x0 = x0 < 0 ? x : x0;
+                x1 = x;
+            }
+        }
+        const QColor sample = img.pixelColor(x0 + 4, vp.y());
+        const bool dark = theme == QLatin1String("dark");
+        check(x0 > 0 && x1 > x0 + 100, qPrintable(QStringLiteral("CB %1: the Code Block is shaded on screen").arg(theme)),
+              QStringLiteral("x %1..%2").arg(x0).arg(x1));
+        check(dark ? sample.lightness() > pageBg.lightness() : sample.lightness() < pageBg.lightness(),
+              qPrintable(QStringLiteral("CB %1: the shade is %2 than the page").arg(theme, dark ? "lighter" : "darker")),
+              sample.name() + " vs " + pageBg.name());
+        if (!shots.isEmpty()) {
+            QDir().mkpath(shots);
+            w.grab().save(shots + QStringLiteral("/1.27.0-code-%1.png").arg(dark ? "dark" : "light"));
+        }
+        if (!dark) {
+            // Print copy: same block rectangle, light gray, widths agree with the screen.
+            QScopedPointer<QTextDocument> pc(PrintLayout::copyForPrint(*ed->document()));
+            pc->setTextWidth(ed->document()->textWidth());
+            const qreal sw = ed->document()->documentLayout()->blockBoundingRect(cb).width();
+            const qreal pw = pc->documentLayout()->blockBoundingRect(pc->findBlockByNumber(2)).width();
+            check(qAbs(sw - pw) < 1.0, "CB the print copy's code block is as wide as on screen",
+                  QStringLiteral("%1 vs %2").arg(sw).arg(pw));
+            QImage pi(int(pc->textWidth()) + 4, int(pc->size().height()) + 4, QImage::Format_ARGB32);
+            pi.fill(Qt::white);
+            QPainter pp(&pi);
+            pc->drawContents(&pp);
+            pp.end();
+            if (!shots.isEmpty()) {
+                pi.save(shots + QStringLiteral("/1.27.0-code-print.png"));
+            }
+            const int py = int(pc->documentLayout()->blockBoundingRect(pc->findBlockByNumber(2)).center().y());
+            int p0 = -1, p1 = -1;
+            for (int x = 0; x < pi.width(); ++x) {
+                const QColor px = pi.pixelColor(x, py);
+                if (px != QColor(Qt::white) && px.lightness() > 200) {
+                    p0 = p0 < 0 ? x : p0;
+                    p1 = x;
+                }
+            }
+            qInfo("shading extents: screen %d..%d (%d px), print %d..%d (%d px)", x0, x1, x1 - x0, p0, p1, p1 - p0);
+            check(p0 >= 0 && qAbs((p1 - p0) - (x1 - x0)) <= 3, "CB print shading is as wide as the screen shading",
+                  QStringLiteral("screen %1 px, print %2 px").arg(x1 - x0).arg(p1 - p0));
+        }
+    }
+    QMetaObject::invokeMethod(&w, "setThemePaper");
+
+    const QString odt = root + QStringLiteral("/code-window.odt");
+    check(w.saveToPathForTest(odt), "CB save odt");
+    {
+        MainWindow w2;
+        check(w2.openPathForTest(odt), "CB reopen odt");
+        QTextEdit *e2 = editorOf(w2);
+        check(e2->toPlainText() == ed->toPlainText(), "CB text identical after reopen");
+        check(ParagraphStyles::isCodeBlock(e2->document()->findBlockByNumber(2).blockFormat())
+                  && !ParagraphStyles::isCodeBlock(e2->document()->findBlockByNumber(5).blockFormat()),
+              "CB Code Block paragraphs survive reopen");
+        QTextCursor c2(e2->document());
+        c2.setPosition(6);
+        check(ParagraphStyles::isCodeSpan(c2.charFormat()), "CB inline Code survives reopen");
+        e2->document()->setModified(false);
+    }
+    if (!shots.isEmpty()) {
+        // Full Page view, for the parity screenshot.
+        {
+            QSettings s;
+            s.setValue(QStringLiteral("view/fullPageView"), true);
+            s.sync();
+        }
+        MainWindow w3;
+        w3.resize(1000, 700);
+        w3.show();
+        check(w3.openPathForTest(odt), "CB Full Page: reopen odt");
+        QApplication::processEvents();
+        QTest::qWait(200);
+        w3.grab().save(shots + QStringLiteral("/1.27.0-code-fullpage.png"));
+        editorOf(w3)->document()->setModified(false);
+        QSettings s;
+        s.setValue(QStringLiteral("view/fullPageView"), false);
+        s.sync();
+    }
+    ed->document()->setModified(false);
+}
+
 // 1.13.0: typed >= <= != -> => become ≥ ≤ ≠ → ⇒ in the real window.
 void testMathReplace()
 {
@@ -4965,6 +5173,7 @@ int main(int argc, char **argv)
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_SYMBOLS")) { // quick local runs / screenshots
         testSymbols();
         testSubSuperscript(dataDir.path());
+        testCodeBlock(dataDir.path());
         testMathReplace();
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
         return g_failures ? 1 : 0;
@@ -5043,6 +5252,7 @@ int main(int argc, char **argv)
     testPageMargins(dataDir.path());
     testSymbols();
     testSubSuperscript(dataDir.path());
+    testCodeBlock(dataDir.path());
     testViewZoom(dataDir.path());
     testMathReplace();
     testParagraphFormatting();

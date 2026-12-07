@@ -1,6 +1,7 @@
 // Symbols (1.13.0): the \name -> symbol table, \name autocomplete in a
 // QTextEdit, undo restoring the typed text, and the Recently used list.
 // Run: QT_QPA_PLATFORM=offscreen ctest -R symbols --output-on-failure
+#include "ParagraphStyles.hpp"
 #include "Symbols.hpp"
 
 #include <QApplication>
@@ -234,6 +235,42 @@ void testMath()
         c.insertText(QStringLiteral("V >"), heros);
         ed.setTextCursor(c);
         check(!isCodeContext(&ed, c) && typeOperator(&ed, QLatin1Char('=')), "an explicit TeX Gyre Heros run is not code");
+    }
+    {
+        // Code Block (1.27.0): exempt by its style, even in a proportional face
+        // that the monospace heuristic would call prose.
+        QTextEdit ed;
+        ed.document()->setDefaultFont(herosFont());
+        QTextBlockFormat bf;
+        bf.setProperty(ParagraphStyles::StyleNameProperty, ParagraphStyles::codeBlockName());
+        QTextCursor c = ed.textCursor();
+        c.setBlockFormat(bf);
+        ed.setTextCursor(c);
+        type(ed, QStringLiteral("V >"));
+        c = ed.textCursor();
+        check(isCodeContext(&ed, c), "a Code Block paragraph is code, in any face");
+        check(!typeOperator(&ed, QLatin1Char('=')) && ed.toPlainText() == QStringLiteral("V >"),
+              "no operator replacement in a Code Block");
+        type(ed, QStringLiteral(" \\alpha"));
+        check(!expandBeforeCursor(&ed, QStringLiteral(" ")) && ed.toPlainText().endsWith(QStringLiteral("\\alpha")),
+              "no \\name autocomplete in a Code Block");
+    }
+    {
+        // Inline Code: only the span is exempt; the prose around it still replaces.
+        QTextEdit ed;
+        ed.document()->setDefaultFont(herosFont());
+        QTextCharFormat span;
+        span.setProperty(ParagraphStyles::CodeSpanProperty, true);
+        QTextCursor c = ed.textCursor();
+        c.insertText(QStringLiteral("a -"), span);
+        ed.setTextCursor(c);
+        check(isCodeContext(&ed, c) && !typeOperator(&ed, QLatin1Char('>')), "no replacement inside an inline Code span");
+        c.insertText(QStringLiteral("\\beta"), span);
+        ed.setTextCursor(c);
+        check(!expandBeforeCursor(&ed, QStringLiteral(" ")), "no \\name autocomplete inside an inline Code span");
+        c.insertText(QStringLiteral(" V >"), QTextCharFormat());
+        ed.setTextCursor(c);
+        check(!isCodeContext(&ed, c) && typeOperator(&ed, QLatin1Char('=')), "prose after the span replaces again");
     }
     check(autoReplaceEnabled(), "auto-replace on by default");
     setAutoReplaceEnabled(false);

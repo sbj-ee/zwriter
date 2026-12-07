@@ -54,7 +54,7 @@ StyleFonts::Map sample()
 void testModel()
 {
     const QStringList k = StyleFonts::keys();
-    check(k.size() == 9 && k.first() == QLatin1String("Body") && k.contains(QStringLiteral("Heading3"))
+    check(k.size() == 10 && k.contains(ParagraphStyles::codeBlockName()) && k.first() == QLatin1String("Body") && k.contains(QStringLiteral("Heading3"))
               && k.contains(QStringLiteral("Title")) && k.contains(QStringLiteral("Quotations"))
               && k.contains(QStringLiteral("Caption")) && k.contains(QStringLiteral("Bibliography")),
           "M every paragraph style has a key", k.join(QLatin1Char(',')));
@@ -207,6 +207,17 @@ void testFormats()
           "F built-in body families are the TeX Gyre Heros chain");
     check(StyleFonts::families(StyleFonts::builtinDefaults(), QStringLiteral("Caption"), kBody, kHead).isEmpty(),
           "F built-in named style sets no face");
+    // Code Block (1.27.0): the monospace chain, ahead of a chosen face's own fallbacks.
+    const QStringList mono = DocumentIo::monospaceFontFamilies();
+    const QString code = ParagraphStyles::codeBlockName();
+    check(StyleFonts::families(StyleFonts::builtinDefaults(), code, kBody, kHead) == mono,
+          "F Code Block uses the monospace chain, not the body chain");
+    StyleFonts::Map cm = StyleFonts::builtinDefaults();
+    cm[code] = {QStringLiteral("Fira Code"), 10};
+    const QStringList cf = StyleFonts::families(cm, code, kBody, kHead);
+    check(cf.first() == QLatin1String("Fira Code") && cf.mid(1) == mono, "F a chosen Code Block face comes first, then the chain");
+    check(StyleFonts::css(cm, code).contains(QLatin1String("'Fira Code', monospace;")),
+          "F Code Block CSS falls back to monospace", StyleFonts::css(cm, code));
 }
 
 void testRestyle()

@@ -6,6 +6,9 @@
 //     well-formed XHTML (EPUBCheck runs on it in CI: ZW_EPUB_OUT)
 
 #include "BookExport.hpp"
+#include "PrintLayout.hpp"
+#include <QScopedPointer>
+#include <QXmlStreamReader>
 #include "BookManifest.hpp"
 #include "Captions.hpp"
 #include "DocumentIo.hpp"
@@ -143,6 +146,20 @@ int main(int argc, char **argv)
         c.insertText(QStringLiteral("Swans"));
         ParagraphStyles::apply(c, QStringLiteral("Caption"));
         Captions::renumber(&d, 7); // a stale number; the export renumbers
+        // Code (1.27.0): inline code in a paragraph, then a Code Block with a
+        // tab and runs of spaces (EPUBCheck sees both in CI).
+        c.movePosition(QTextCursor::End);
+        c.insertBlock(QTextBlockFormat(), QTextCharFormat());
+        c.insertText(QStringLiteral("Build with "));
+        c.insertText(QStringLiteral("make -j4"), ParagraphStyles::codeSpanFormat(true));
+        c.insertText(QStringLiteral(" & <wait>."), QTextCharFormat());
+        c.insertBlock(QTextBlockFormat(), QTextCharFormat());
+        c.insertText(QStringLiteral("int main() {"));
+        ParagraphStyles::apply(c, ParagraphStyles::codeBlockName());
+        c.insertBlock();
+        c.insertText(QStringLiteral("\treturn  a < b && c;"));
+        c.insertBlock();
+        c.insertText(QStringLiteral("}"));
         QString err;
         const bool saved = DocumentIo::save(&d, dir + QStringLiteral("/02 Birds.odt"), DocumentIo::Format::Odt, &err);
         check(saved, "setup: ODT chapter saved", err);
@@ -258,6 +275,34 @@ int main(int argc, char **argv)
     const QString css = member(epub, QStringLiteral("OEBPS/style.css"));
     check(css.contains(QLatin1String("margin-left:48.0px;text-indent:30.0px;")), "E paragraph indents in the CSS", css);
     check(css.contains(QLatin1String("font-style:italic")), "E named style (Caption) in the CSS");
+    {
+        // K: code. A run of Code Block paragraphs is one <pre><code>, tab and
+        // spaces exact; inline code is <code>; both monospace in the CSS.
+        const QString ch2 = member(epub, QStringLiteral("OEBPS/ch02.xhtml"));
+        check(ch2.contains(QRegularExpression(QStringLiteral("<pre[^>]*><code>int main\\(\\) \\{\n\t")))
+              && ch2.contains(QStringLiteral("return  a &lt; b &amp;&amp; c;\n}</code></pre>")),
+              "K a Code Block is <pre><code> with its tab and spaces", ch2.mid(ch2.indexOf(QLatin1String("<pre"))));
+        check(ch2.contains(QStringLiteral("<code>make -j4</code> &amp; &lt;wait&gt;.")), "K inline code is <code>, escaped");
+        check(css.contains(QLatin1String("pre { font-family: monospace")) && css.contains(QLatin1String("white-space: pre-wrap")),
+              "K the CSS keeps code monospace and its whitespace");
+        QXmlStreamReader xr(ch2);
+        while (!xr.atEnd()) {
+            xr.readNext();
+        }
+        check(!xr.hasError(), "K the chapter is well-formed XHTML", xr.errorString());
+    }
+    {
+        // The joined book keeps the code paragraphs, and the printed copy shades them.
+        int codeBlocks = 0;
+        for (QTextBlock b = r.doc->begin(); b.isValid(); b = b.next()) {
+            codeBlocks += ParagraphStyles::isCodeBlock(b.blockFormat()) ? 1 : 0;
+        }
+        check(codeBlocks == 3, "K the joined book keeps the 3 Code Block paragraphs", QString::number(codeBlocks));
+        QScopedPointer<QTextDocument> cl(PrintLayout::copyForPrint(*r.doc));
+        const QTextBlock cb = findText(*cl, QStringLiteral("int main"));
+        check(cb.isValid() && cb.blockFormat().background().color() == ParagraphStyles::printCodeShade(),
+              "K the book PDF's copy shades the code light gray");
+    }
     const QString ch2 = member(epub, QStringLiteral("OEBPS/ch02.xhtml"));
     check(ch2.contains(QLatin1String("Figure 2.1. Swans")) && ch2.contains(QLatin1String("class=\"caption"))
               && ch2.contains(QLatin1String("<img src=\"images/c2-1.png\"")) && ch2.contains(QLatin1String("<h1>Birds</h1>")),
