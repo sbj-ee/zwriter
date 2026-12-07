@@ -3,6 +3,22 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.29.1] — 2026-12-07
+
+Comments polish (macOS light theme).
+
+- **Comments pane fields follow the app theme.** The comment text box and the Reply field took
+  the platform's colours, which on macOS could be black while zwriter showed its light theme, with
+  a "Reply…" placeholder that was hard to read. They now use the app theme's input colours (from
+  the palette: Base, Text and PlaceholderText), and are restyled if the system switches between
+  light and dark. The pane's buttons follow the theme too.
+- **Anchored text is highlighted.** A commented range gets a subtle background highlight, drawn by
+  the text layout behind the letters (extra selections), so it shows whatever the platform paints
+  under the text. The comment selected in the pane gets a stronger highlight and an underline, which
+  stays visible when clicking the comment also selects its text. View → Show Comments hides all of
+  it. Point comments keep their small marker. Nothing is stored in the document: saved ODT,
+  Markdown, EPUB, print and PDF are unchanged.
+
 ## [1.29.0] — 2026-12-07
 
 Write, read and answer comments in an ODT.

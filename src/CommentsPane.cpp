@@ -305,7 +305,8 @@ void CommentsPane::styleInputs()
         "QPlainTextEdit#commentsText, QLineEdit#commentsReply {"
         " background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 3px 6px;"
         " placeholder-text-color: %4; selection-background-color: %5; selection-color: %6; }"
-        "QPlainTextEdit#commentsText:disabled, QLineEdit#commentsReply:disabled { color: %4; }"
+        "QPlainTextEdit#commentsText:disabled, QLineEdit#commentsReply:disabled {"
+        " background-color: %1; color: %4; placeholder-text-color: %4; }"
         "QPushButton#commentsSave, QPushButton#commentsResolve, QPushButton#commentsDelete,"
         " QPushButton#commentsReplyButton {"
         " background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 3px 8px; }"
@@ -329,7 +330,7 @@ QColor CommentsPane::inputBackground() const
 
 QColor CommentsPane::inputTextColor() const
 {
-    return m_text->palette().color(QPalette::Text);
+    return m_text->palette().color(QPalette::Active, QPalette::Text);
 }
 
 QColor CommentsPane::placeholderColor() const
@@ -343,7 +344,8 @@ void CommentsPane::changeEvent(QEvent *event)
     // The system switched between light and dark: put the app theme's colours
     // back on the fields (the platform may have replaced the palette).
     if (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::ThemeChange) {
-        styleInputs();
+        // After Qt has passed the new palette on to the children.
+        QTimer::singleShot(0, this, [this]() { styleInputs(); });
     }
 }
 

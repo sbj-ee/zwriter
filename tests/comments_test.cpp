@@ -16,6 +16,8 @@
 #include "BookExport.hpp"
 #include "BookManifest.hpp"
 #include "CommentsPane.hpp"
+#include "PageWidgets.hpp"
+#include "Theme.hpp"
 #include "DocumentIo.hpp"
 #include "OdfXml.hpp"
 #include "PrintLayout.hpp"
@@ -23,6 +25,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QImage>
 #include <QElapsedTimer>
 #include <QFocusEvent>
 #include <QFile>
@@ -45,6 +48,7 @@
 #include <QTreeWidget>
 #include <QtTest/QTest>
 
+#include <cmath>
 #include <cstdio>
 #include <memory>
 
@@ -794,6 +798,149 @@ void testPaneBox(const QString &dir)
     }
 }
 
+// 1.29.1 polish: pane fields follow the app theme; anchored ranges are highlighted.
+double contrast(const QColor &a, const QColor &b)
+{
+    auto lum = [](const QColor &c) {
+        auto f = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c.redF()) + 0.7152 * f(c.greenF()) + 0.0722 * f(c.blueF());
+    };
+    const double la = lum(a), lb = lum(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+void testPaneTheme()
+{
+    for (const char *id : {"paper", "dark", "inverse"}) {
+        const ThemeColors c = Theme::colors(QLatin1String(id));
+        CommentsPane pane;
+        pane.resize(280, 420);
+        pane.applyTheme(c);
+        pane.show();
+        QApplication::processEvents();
+        const QString tag = QStringLiteral("[%1] ").arg(QLatin1String(id));
+        check(pane.inputBackground() == c.inputBg && pane.inputTextColor() == c.fg && pane.placeholderColor() == c.muted,
+              qPrintable(tag + QStringLiteral("T the pane's fields use the app theme's input, text and placeholder colours")),
+              pane.inputBackground().name() + QLatin1Char(' ') + pane.inputTextColor().name() + QLatin1Char(' ')
+                  + pane.placeholderColor().name() + QStringLiteral(" want ") + c.inputBg.name() + QLatin1Char(' ') + c.fg.name());
+        // Rendered: the text box and the Reply field are the theme's input colour.
+        const QImage img = pane.grab().toImage();
+        auto sample = [&](QWidget *w) {
+            const QPoint at = w->mapTo(&pane, QPoint(w->width() - 12, w->height() / 2));
+            return img.pixelColor(at);
+        };
+        const QColor box = sample(pane.textEdit());
+        const QColor reply = sample(pane.replyEdit());
+        check(box == c.inputBg && reply == c.inputBg,
+              qPrintable(tag + QStringLiteral("T rendered text box and Reply field are the theme input colour")),
+              box.name() + QLatin1Char(' ') + reply.name());
+        check(contrast(c.muted, c.inputBg) >= 2.5,
+              qPrintable(tag + QStringLiteral("T the placeholder colour contrasts with the field")),
+              QString::number(contrast(c.muted, c.inputBg), 'f', 2));
+        // The system switches appearance: the rendered fields keep the app theme.
+        QPalette foreign = QApplication::palette();
+        foreign.setColor(QPalette::Base, QColor(0, 0, 0));
+        foreign.setColor(QPalette::PlaceholderText, QColor(20, 20, 20));
+        QApplication::setPalette(foreign);
+        QApplication::processEvents();
+        const QImage after = pane.grab().toImage();
+        auto sampleAfter = [&](QWidget *w) {
+            const QPoint at = w->mapTo(&pane, QPoint(w->width() - 12, w->height() / 2));
+            return after.pixelColor(at);
+        };
+        check(sampleAfter(pane.textEdit()) == c.inputBg && sampleAfter(pane.replyEdit()) == c.inputBg,
+              qPrintable(tag + QStringLiteral("T rendered after a system palette change: still the app theme")),
+              sampleAfter(pane.textEdit()).name());
+    }
+}
+
+// Count pixels in `img` that differ from `base` by more than a little.
+int changedPixels(const QImage &img, const QImage &base)
+{
+    int n = 0;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor a = img.pixelColor(x, y), b = base.pixelColor(x, y);
+            if (std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue()) > 24) {
+                ++n;
+            }
+        }
+    }
+    return n;
+}
+
+void testHighlight(const QString &dir)
+{
+    for (const bool dark : {false, true}) {
+        const QString tag = dark ? QStringLiteral("[dark] ") : QStringLiteral("[light] ");
+        PageTextEdit ed;
+        ed.resize(700, 200);
+        ed.setDarkPage(dark);
+        QPalette pal = ed.palette();
+        pal.setColor(QPalette::Base, dark ? QColor(20, 21, 23) : QColor(250, 247, 241));
+        pal.setColor(QPalette::Text, dark ? QColor(230, 230, 230) : QColor(26, 26, 26));
+        ed.setPalette(pal);
+        ed.viewport()->setPalette(pal);
+        ed.setStyleSheet(QStringLiteral("QTextEdit { background-color: %1; color: %2; }")
+                             .arg(dark ? "#141517" : "#faf7f1", dark ? "#e6e6e6" : "#1a1a1a"));
+        ed.setPlainText(kText);
+        ed.show();
+        QApplication::processEvents();
+        const QImage plain = ed.viewport()->grab().toImage();
+
+        QTextCursor c(ed.document());
+        const int at = kText.indexOf(QStringLiteral("brown fox"));
+        c.setPosition(at);
+        c.setPosition(at + 9, QTextCursor::KeepAnchor);
+        const QString rg = Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+        QTextCursor z(ed.document());
+        z.setPosition(0);
+        ed.setTextCursor(z);
+        QApplication::processEvents();
+        const QImage on = ed.viewport()->grab().toImage();
+        const int onPixels = changedPixels(on, plain);
+        check(onPixels > 150, qPrintable(tag + QStringLiteral("L Show Comments on: the anchored range is highlighted")),
+              QString::number(onPixels));
+        check(ed.commentHighlights().size() == 1, qPrintable(tag + QStringLiteral("L one highlight for the range")));
+
+        ed.setSelectedComment(rg);
+        QApplication::processEvents();
+        const QImage sel = ed.viewport()->grab().toImage();
+        const int selPixels = changedPixels(sel, plain);
+        check(selPixels > onPixels + (dark ? 20 : 40) && ed.commentHighlights().size() == 1,
+              qPrintable(tag + QStringLiteral("L selected in the pane: stronger highlight (and underline)")),
+              QStringLiteral("%1 -> %2 pixels").arg(onPixels).arg(selPixels));
+        ed.setSelectedComment(QString());
+
+        ed.setShowComments(false);
+        QApplication::processEvents();
+        const QImage off = ed.viewport()->grab().toImage();
+        check(changedPixels(off, plain) < 20 && ed.commentHighlights().isEmpty(),
+              qPrintable(tag + QStringLiteral("L Show Comments off: no highlight")), QString::number(changedPixels(off, plain)));
+        ed.setShowComments(true);
+    }
+
+    // Saved ODT carries no highlight formatting.
+    QTextDocument d;
+    d.setPlainText(kText);
+    QTextCursor c(&d);
+    const int at = kText.indexOf(QStringLiteral("brown fox"));
+    c.setPosition(at);
+    c.setPosition(at + 9, QTextCursor::KeepAnchor);
+    Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+    QString err;
+    const QString xml = saveTo(&d, dir + QStringLiteral("/hl.odt"), &err);
+    check(!xml.isEmpty() && !xml.contains(QStringLiteral("background-color")) && !xml.contains(QStringLiteral("fo:background")),
+          "L the saved ODT has no highlight / background formatting", err);
+    bool bg = false;
+    for (QTextBlock b = d.begin(); b.isValid(); b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            bg = bg || it.fragment().charFormat().hasProperty(QTextFormat::BackgroundBrush);
+        }
+    }
+    check(!bg, "L the document's character formats have no background");
+}
+
 void testShortcuts()
 {
     check(CommentsPane::insertShortcut(false) == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_M)
@@ -844,6 +991,8 @@ int main(int argc, char **argv)
     testNoLeak(tmp.path());
     testSettings();
     testShortcuts();
+    testPaneTheme();
+    testHighlight(tmp.path());
     testPointAndRange(tmp.path());
     testHostileReplies(tmp.path());
     testPane(tmp.path());
