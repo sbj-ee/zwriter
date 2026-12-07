@@ -1,5 +1,8 @@
 #include "StylesDialog.hpp"
 
+#include "DocumentIo.hpp"
+#include "ParagraphStyles.hpp"
+
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -82,7 +85,9 @@ StylesDialog::StylesDialog(const StyleFonts::Map &current, const QStringList &bo
 QString StylesDialog::builtinFamily(const QString &key) const
 {
     // The face the built-in chain resolves to on this machine.
-    const QStringList chain = key == QLatin1String("Body") ? m_bodyChain : m_headingChain;
+    const QStringList chain = key == QLatin1String("Body") ? m_bodyChain
+        : key == ParagraphStyles::codeBlockName()          ? DocumentIo::monospaceFontFamilies()
+                                                           : m_headingChain;
     const QStringList installed = QFontDatabase::families();
     for (const QString &f : chain) {
         if (installed.contains(f, Qt::CaseInsensitive)) {

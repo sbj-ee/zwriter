@@ -557,7 +557,30 @@ bool writeToOdt(const QString &odtPath, const DocumentMeta &meta, QString *error
         return fail(QStringLiteral("Could not update META-INF/manifest.xml."));
     }
     pkg.setMember(QStringLiteral("meta.xml"), buildMetaXml(meta).toUtf8());
-    pkg.setMember(QStringLiteral("styles.xml"), buildStylesXml(meta, page).toUtf8());
+    QByteArray stylesXml = buildStylesXml(meta, page).toUtf8();
+    // The package may already carry styles.xml definitions written for the
+    // document's named styles (Title, Code Block / "Preformatted Text", the
+    // "Source Text" character style, ...): keep them next to the page layout.
+    bool hadStyles = false;
+    const QByteArray existing = pkg.member(QStringLiteral("styles.xml"), &hadStyles);
+    if (hadStyles) {
+        OdfXml::Node oldRoot;
+        OdfXml::Node newRoot;
+        if (OdfXml::parse(existing, &oldRoot) && OdfXml::parse(stylesXml, &newRoot)) {
+            OdfXml::Node *oldStyles = oldRoot.child(QStringLiteral("office:styles"));
+            OdfXml::Node *newStyles = newRoot.child(QStringLiteral("office:styles"));
+            if (oldStyles && newStyles) {
+                for (const OdfXml::Node &n : oldStyles->children) {
+                    if (n.isElement(QStringLiteral("style:style"))
+                        && n.attribute(QStringLiteral("style:name")) != QLatin1String("zwHeaderFooter")) {
+                        newStyles->children.push_back(n);
+                    }
+                }
+                stylesXml = OdfXml::serialize(newRoot);
+            }
+        }
+    }
+    pkg.setMember(QStringLiteral("styles.xml"), stylesXml);
     pkg.setMember(QStringLiteral("META-INF/manifest.xml"), patchedManifest.toUtf8());
 
     // Written next to the file and renamed over it in one step. (DocumentIo::

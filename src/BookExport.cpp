@@ -476,6 +476,29 @@ QString esc(const QString &s)
     return o;
 }
 
+// Text of a Code Block: tabs and runs of spaces stay (the <pre> keeps them), a
+// soft line break is a newline.
+QString escCode(const QString &s)
+{
+    QString o;
+    o.reserve(s.size());
+    for (const QChar ch : s) {
+        switch (ch.unicode()) {
+        case '&': o += QStringLiteral("&amp;"); break;
+        case '<': o += QStringLiteral("&lt;"); break;
+        case '>': o += QStringLiteral("&gt;"); break;
+        case '"': o += QStringLiteral("&quot;"); break;
+        case 0x2028: o += QLatin1Char('\n'); break;
+        case 0xFFFC: break;
+        default:
+            if (ch.unicode() >= 0x20 || ch == QLatin1Char('\n') || ch == QLatin1Char('\t')) {
+                o += ch;
+            }
+        }
+    }
+    return o;
+}
+
 QString page(const QString &title, const QString &body, bool epubNs = false)
 {
     return QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n"
@@ -528,7 +551,10 @@ struct EpubImage {
     QByteArray png;
 };
 
-QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QList<EpubImage> *images)
+// `code`: the paragraph is a Code Block, whose text goes out as it is (the
+// caller wraps it in <pre><code>); elsewhere a code span becomes <code>.
+QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QList<EpubImage> *images,
+                    bool code = false)
 {
     QString out;
     for (auto it = b.begin(); !it.atEnd(); ++it) {
@@ -552,6 +578,10 @@ QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QL
             continue;
         }
         QStringList open, close;
+        if (!code && ParagraphStyles::isCodeSpan(cf)) {
+            open << QStringLiteral("<code>");
+            close.prepend(QStringLiteral("</code>"));
+        }
         const QString href = cf.anchorHref();
         if (cf.isAnchor() && (href.startsWith(QLatin1String("http://")) || href.startsWith(QLatin1String("https://")))) {
             open << QStringLiteral("<a href=\"%1\">").arg(esc(href));
@@ -580,7 +610,7 @@ QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QL
             open << QStringLiteral("<sub>");
             close.prepend(QStringLiteral("</sub>"));
         }
-        out += open.join(QString()) + esc(f.text()) + close.join(QString());
+        out += open.join(QString()) + (code ? escCode(f.text()) : esc(f.text())) + close.join(QString());
     }
     return out;
 }
@@ -690,12 +720,34 @@ QString chapterXhtml(const QTextDocument &d, const QString &title, int chapter, 
         if (QTextTable *t = outerTable(b)) {
             closeList();
             body += tableXhtml(t, [&](const QTextBlock &cb) {
+                if (ParagraphStyles::isCodeBlock(cb.blockFormat())) {
+                    return QStringLiteral("<pre><code>%1</code></pre>").arg(inlineXhtml(d, cb, chapter, images, true));
+                }
                 const QString pc = css->classFor(cb);
                 const QString content = inlineXhtml(d, cb, chapter, images);
                 return pc.isEmpty() ? QStringLiteral("<p>%1</p>").arg(content)
                                     : QStringLiteral("<p class=\"%1\">%2</p>").arg(pc, content);
             });
             b = d.findBlock(t->lastPosition());
+            continue;
+        }
+        if (ParagraphStyles::isCodeBlock(b.blockFormat()) && !b.textList()) {
+            // A run of Code Block paragraphs is one <pre><code>, a line each.
+            closeList();
+            QStringList lines;
+            QTextBlock last = b;
+            for (QTextBlock n = b; n.isValid(); n = n.next()) {
+                if (!ParagraphStyles::isCodeBlock(n.blockFormat()) || n.textList() || outerTable(n)) {
+                    break;
+                }
+                lines << inlineXhtml(d, n, chapter, images, true);
+                last = n;
+            }
+            const QString pc = css->classFor(b);
+            body += QStringLiteral("<pre%1><code>%2</code></pre>\n")
+                        .arg(pc.isEmpty() ? QString() : QStringLiteral(" class=\"%1\"").arg(pc),
+                             lines.join(QLatin1Char('\n')));
+            b = last;
             continue;
         }
         const QString content = inlineXhtml(d, b, chapter, images);
@@ -857,6 +909,10 @@ bool writeEpub(const BookManifest &book, const Options &options, const QString &
         "th { font-weight: bold; text-align: left; }\n"
         "td p, th p { margin: 0; }\n"
         ".caption { text-align: center; font-style: italic; }\n"
+        "pre { font-family: monospace; font-size: 0.9em; line-height: 1.3; white-space: pre-wrap; background: #eeeeee;\n"
+        "      margin: 0 0 0.8em 0; padding: 0.4em 0.6em; }\n"
+        "code { font-family: monospace; font-size: 0.95em; background: #eeeeee; }\n"
+        "pre code { font-size: 1em; background: none; }\n"
         ".titlepage { text-align: center; margin-top: 30%; }\n"
         ".title { font-size: 2.2em; }\n"
         "nav ol { list-style: none; padding-left: 1em; }\n"

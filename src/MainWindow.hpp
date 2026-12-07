@@ -167,6 +167,10 @@ public:
     void showHelpDialog();
     QAction *subscriptAction() const { return m_subscriptAction; }
     QAction *superscriptAction() const { return m_superscriptAction; }
+    // Code (1.27.0): the Code Block paragraph style (Ctrl+Alt+C) and the inline
+    // Code character style (Ctrl+Shift+C); each toggles. Public for tests.
+    QAction *codeBlockAction() const { return m_codeBlockAction; }
+    QAction *codeSpanAction() const { return m_codeSpanAction; }
     // View zoom (1.14.0), display only.
     QAction *zoomInAction() const { return m_zoomInAction; }
     QAction *zoomOutAction() const { return m_zoomOutAction; }
@@ -457,6 +461,8 @@ private:
     QAction *m_underlineAction = nullptr;
     QAction *m_subscriptAction = nullptr;
     QAction *m_superscriptAction = nullptr;
+    QAction *m_codeSpanAction = nullptr;
+    QAction *m_codeBlockAction = nullptr;
     Alignment::Actions *m_alignActions = nullptr;
     QAction *m_alignLeftAction = nullptr;
     QAction *m_alignCenterAction = nullptr;
@@ -489,6 +495,8 @@ private:
     class Ruler *m_ruler = nullptr;
     QPointer<class ParagraphDialog> m_paragraphDialog;
     void applyNamedStyle(const QString &name);
+    void toggleCodeBlock();
+    void toggleCodeSpan();
     void syncStyleControls();
     QAction *m_paragraphAction = nullptr;
     QAction *m_pageGuidesAction = nullptr;

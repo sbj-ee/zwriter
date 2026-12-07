@@ -982,6 +982,18 @@ void MainWindow::createFormatActions()
         setVerticalAlign(on ? QTextCharFormat::AlignSuperScript : QTextCharFormat::AlignNormal);
     });
 
+    // Code (1.27.0): inline Code (Ctrl+Shift+C) and the Code Block paragraph
+    // style (Ctrl+Alt+C). Both toggle: choosing one again turns it off.
+    m_codeSpanAction = make(QStringLiteral("&Code"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C),
+                            QStringLiteral("Inline code: monospace with a faint shade (Ctrl+Shift+C)"), true);
+    m_codeSpanAction->setObjectName(QStringLiteral("formatCode"));
+    connect(m_codeSpanAction, &QAction::triggered, this, &MainWindow::toggleCodeSpan);
+    m_codeBlockAction = make(QStringLiteral("Code Bl&ock"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C),
+                             QStringLiteral("Code Block paragraph: monospace, shaded, spaces and tabs kept (Ctrl+Alt+C)"),
+                             true);
+    m_codeBlockAction->setObjectName(QStringLiteral("formatCodeBlock"));
+    connect(m_codeBlockAction, &QAction::triggered, this, &MainWindow::toggleCodeBlock);
+
     // Paragraph styles (exclusive).
     auto *styleGroup = new QActionGroup(this);
     styleGroup->setExclusive(true);
@@ -1115,6 +1127,7 @@ void MainWindow::buildFormatMenu()
     m_formatMenu->addAction(m_underlineAction);
     m_formatMenu->addAction(m_subscriptAction);
     m_formatMenu->addAction(m_superscriptAction);
+    m_formatMenu->addAction(m_codeSpanAction);
     m_formatMenu->addSeparator();
 
     auto *styleMenu = m_formatMenu->addMenu(QStringLiteral("Paragraph &Style"));
@@ -1125,6 +1138,7 @@ void MainWindow::buildFormatMenu()
     for (QAction *a : m_namedStyleActions) {
         styleMenu->addAction(a);
     }
+    m_formatMenu->addAction(m_codeBlockAction);
     m_formatMenu->addAction(m_stylesDialogAction);
     m_formatMenu->addAction(m_paragraphDialogAction);
     m_formatMenu->addAction(m_indentAction);
@@ -1187,7 +1201,7 @@ void MainWindow::buildFormatMenu()
 
     // Shortcuts must work with the menu closed and while a toolbar widget has focus.
     for (QAction *a : {m_boldAction, m_italicAction, m_underlineAction,
-                       m_subscriptAction, m_superscriptAction,
+                       m_subscriptAction, m_superscriptAction, m_codeSpanAction, m_codeBlockAction,
                        m_paragraphAction, m_h1Action, m_h2Action, m_h3Action,
                        m_alignLeftAction, m_alignCenterAction, m_alignRightAction,
                        m_alignJustifyAction, m_bulletListAction, m_numberListAction,
@@ -2183,6 +2197,9 @@ void MainWindow::applyTheme()
     if (m_highlighter) {
         m_highlighter->setColors(c);
     }
+    if (m_editor) {
+        m_editor->setDarkPage(c.id != QLatin1String("paper")); // shade of Code Blocks
+    }
     updateColumnCap();
 
     // Links in dialogs (About) use the accent colour, not default blue.
@@ -2976,6 +2993,9 @@ bool MainWindow::trySmartTypography(QKeyEvent *event)
     }
 
     QTextCursor cursor = m_editor->textCursor();
+    if (ParagraphStyles::inCode(cursor.blockFormat(), m_editor->currentCharFormat())) {
+        return false; // code keeps its straight quotes and hyphens
+    }
     const QChar ch = text.at(0);
 
     auto precedingChar = [&]() -> QChar {
@@ -3223,7 +3243,8 @@ void MainWindow::applyMarkdownBlockFormat()
 void MainWindow::syncRichActions()
 {
     const bool rich = !m_markdownMode;
-    for (QAction *a : {m_boldAction, m_italicAction, m_underlineAction, m_subscriptAction, m_superscriptAction, m_paragraphAction,
+    for (QAction *a : {m_boldAction, m_italicAction, m_underlineAction, m_subscriptAction, m_superscriptAction,
+                       m_codeSpanAction, m_codeBlockAction, m_paragraphAction,
                        m_h1Action, m_h2Action, m_h3Action, m_bulletListAction, m_numberListAction,
                        m_clearFormatAction, m_insertTableAction, m_insertCaptionAction, m_pageBreakAction,
                        m_pageNumbersAction, m_headerFooterAction}) {
@@ -3404,6 +3425,14 @@ void MainWindow::syncFormatActions()
         const QSignalBlocker b(m_superscriptAction);
         m_subscriptAction->setChecked(fmt.verticalAlignment() == QTextCharFormat::AlignSubScript);
         m_superscriptAction->setChecked(fmt.verticalAlignment() == QTextCharFormat::AlignSuperScript);
+    }
+
+    const bool inCodeBlock = ParagraphStyles::isCodeBlock(m_editor->textCursor().blockFormat());
+    if (m_codeSpanAction) {
+        const QSignalBlocker b(m_codeSpanAction);
+        m_codeSpanAction->setChecked(inCodeBlock || (m_editor->textCursor().hasSelection()
+                                                         ? ParagraphStyles::allCodeSpan(m_editor->textCursor())
+                                                         : ParagraphStyles::isCodeSpan(fmt)));
     }
 
     if (m_alignActions) {
@@ -4630,6 +4659,56 @@ void MainWindow::applyNamedStyle(const QString &name)
     m_editor->setFocus();
 }
 
+// Code Block toggles: on a paragraph that is already code (or a selection that
+// is all code) it goes back to Body Text, otherwise every touched paragraph
+// becomes code.
+void MainWindow::toggleCodeBlock()
+{
+    const QTextCursor cur = m_editor->textCursor();
+    QTextDocument *doc = m_editor->document();
+    bool all = true;
+    for (QTextBlock b = doc->findBlock(cur.selectionStart()); b.isValid() && all; b = b.next()) {
+        all = ParagraphStyles::isCodeBlock(b.blockFormat());
+        if (b.position() + b.length() > cur.selectionEnd()) {
+            break;
+        }
+    }
+    if (all) {
+        for (QAction *a : {m_h1Action, m_h2Action, m_h3Action}) {
+            const QSignalBlocker blocker(a);
+            a->setChecked(false);
+        }
+        const QSignalBlocker blocker(m_paragraphAction);
+        m_paragraphAction->setChecked(true);
+        applyHeading(); // Body Text: the body face and size come back
+    } else {
+        applyNamedStyle(ParagraphStyles::codeBlockName());
+    }
+    syncFormatActions();
+}
+
+// Inline Code toggles on the selection, or on what is typed next.
+void MainWindow::toggleCodeSpan()
+{
+    QTextCursor cur = m_editor->textCursor();
+    if (ParagraphStyles::isCodeBlock(cur.blockFormat())) {
+        syncFormatActions(); // a Code Block is code already
+        return;
+    }
+    if (cur.hasSelection()) {
+        ParagraphStyles::setCodeSpan(cur, !ParagraphStyles::allCodeSpan(cur));
+    } else {
+        const bool on = !ParagraphStyles::isCodeSpan(m_editor->currentCharFormat());
+        QTextCharFormat f = ParagraphStyles::codeSpanFormat(on);
+        if (!on) {
+            f.setFontFamilies(ParagraphStyles::faceFor(cur.blockFormat()));
+        }
+        m_editor->mergeCurrentCharFormat(f);
+    }
+    syncFormatActions();
+    m_editor->setFocus();
+}
+
 void MainWindow::syncStyleControls()
 {
     const QTextBlockFormat bf = m_editor->textCursor().blockFormat();
@@ -4650,6 +4729,10 @@ void MainWindow::syncStyleControls()
             }
         }
         a->setChecked(on);
+    }
+    if (m_codeBlockAction) {
+        const QSignalBlocker b(m_codeBlockAction);
+        m_codeBlockAction->setChecked(named == ParagraphStyles::codeBlockName());
     }
     if (m_styleCombo) {
         const QSignalBlocker b(m_styleCombo);

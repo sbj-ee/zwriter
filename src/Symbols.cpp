@@ -1,5 +1,7 @@
 #include "Symbols.hpp"
 
+#include "ParagraphStyles.hpp"
+
 #include <QHash>
 #include <QSettings>
 #include <QTextBlock>
@@ -167,13 +169,29 @@ QString describe(const QString &text)
     return text;
 }
 
+namespace {
+// A Code Block paragraph or an inline Code span (1.27.0), by the properties the
+// two styles carry, whatever face they are set in.
+bool inCodeStyle(const QTextEdit *editor, const QTextCursor &cursor)
+{
+    if (cursor.blockFormat().property(ParagraphStyles::StyleNameProperty).toString() == ParagraphStyles::codeBlockName()) {
+        return true;
+    }
+    if (cursor.charFormat().property(ParagraphStyles::CodeSpanProperty).toBool()) {
+        return true;
+    }
+    // The format the next typed character gets (a caret with Code switched on).
+    return editor && editor->currentCharFormat().property(ParagraphStyles::CodeSpanProperty).toBool();
+}
+} // namespace
+
 bool expandBeforeCursor(QTextEdit *editor, const QString &trailing)
 {
     if (!editor) {
         return false;
     }
     QTextCursor cur = editor->textCursor();
-    if (cur.hasSelection()) {
+    if (cur.hasSelection() || inCodeStyle(editor, cur)) {
         return false;
     }
     const QString line = cur.block().text().left(cur.positionInBlock());
@@ -232,6 +250,9 @@ bool isCodeContext(const QTextEdit *editor, const QTextCursor &cursor)
 {
     if (cursor.blockFormat().nonBreakableLines()) {
         return true; // <pre> / code block
+    }
+    if (inCodeStyle(editor, cursor)) {
+        return true;
     }
     const QTextCharFormat cf = cursor.charFormat();
     const QStringList fams = cf.fontFamilies().toStringList();

@@ -86,7 +86,9 @@ You can reorder and change level from the outline or the Edit menu (ODT and Mark
 - **Edit → Move Section Up / Down** (`Alt+Shift+Up` / `Alt+Shift+Down`) — also by dragging an entry onto a sibling, or from the outline's right-click menu.
 - **Edit → Promote / Demote Section** (`Alt+Shift+Left` / `Alt+Shift+Right`) — also in the right-click menu as **Promote** / **Demote**. A change that would leave the allowed range (Heading 1–3 in rich documents, `#`–`######` in Markdown) is refused, with a note in the status bar.
 
-**Format → Paragraph Style** applies **Body Text**, **Heading 1–3** (`Ctrl+Alt+0` … `Ctrl+Alt+3`) and the named styles Title, Subtitle, Block Quote, Caption and Bibliography. **Format → Styles…** sets a font family and size for each of those styles, with a live preview, **Reset to Defaults**, and **Save as default for new documents**. A document can keep its own style fonts (in the ODT). New rich-text documents start in **TeX Gyre Heros** at 12 pt; if it is not installed, zwriter uses Helvetica Neue, Helvetica, Arial, Liberation Sans or Nimbus Sans, whichever it finds first. Documents you saved earlier keep the fonts stored in them (before 1.26.0 the default was Courier). The Format menu and these commands are available in rich-text documents only.
+**Format → Paragraph Style** applies **Body Text**, **Heading 1–3** (`Ctrl+Alt+0` … `Ctrl+Alt+3`) and the named styles Title, Subtitle, Block Quote, Caption, Bibliography and Code Block. **Format → Styles…** sets a font family and size for each of those styles, with a live preview, **Reset to Defaults**, and **Save as default for new documents**. A document can keep its own style fonts (in the ODT). New rich-text documents start in **TeX Gyre Heros** at 12 pt; if it is not installed, zwriter uses Helvetica Neue, Helvetica, Arial, Liberation Sans or Nimbus Sans, whichever it finds first. Documents you saved earlier keep the fonts stored in them (before 1.26.0 the default was Courier). The Format menu and these commands are available in rich-text documents only.
+
+**Code.** **Format → Code Block** (`Ctrl+Alt+C`) sets the paragraphs you select in a monospace face on a light shaded band that follows the theme; press it again to return to Body Text. **Format → Code** (`Ctrl+Shift+C`) does the same for the words you select, or for what you type next. Spaces and tabs stay exactly as typed, and spell check, math auto-replace, `\name` symbols and smart quotes are off in code. In a saved ODT the two are LibreOffice's **Preformatted Text** and **Source Text** styles, so they survive a round trip through LibreOffice. Print, PDF and EPUB keep the monospace face and the shading (EPUB sets code in `<pre>` and `<code>`). Code is for ODT documents; in Markdown mode, use backticks and fenced blocks.
 
 **File → New from Outline…** (see [Documents & Modes](#documents-modes)) starts a document from a typed outline.
 
@@ -148,6 +150,7 @@ These formatting shortcuts apply in rich-text documents (the Format menu is hidd
 | Bold / Italic / Underline | Ctrl+B / Ctrl+I / Ctrl+U |
 | Subscript / Superscript | Ctrl+, / Ctrl+. |
 | Body Text, Heading 1–3 | Ctrl+Alt+0 … Ctrl+Alt+3 |
+| Code Block (paragraph) / Code (inline) | Ctrl+Alt+C / Ctrl+Shift+C |
 | Increase / Decrease Indent | Ctrl+M / Ctrl+Shift+M |
 | Align Left / Center / Right / Justify | Ctrl+L / Ctrl+E / Ctrl+R / Ctrl+J |
 | Bulleted / Numbered List | Ctrl+Shift+B / Ctrl+Shift+N |

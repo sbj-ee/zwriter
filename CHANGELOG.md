@@ -3,6 +3,50 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.27.0] — 2026-12-06
+
+A Code Block paragraph style and an inline Code character style (issue #51).
+
+- **Format → Code Block** (`Ctrl+Alt+C`) and **Format → Code** (`Ctrl+Shift+C`), ODT mode. Code Block
+  is a sixth named paragraph style (also in Format → Paragraph Style, the toolbar's style box and
+  Format → Styles…): the monospace chain (`Courier New`, `Courier`, `Liberation Mono`,
+  `DejaVu Sans Mono`, then the generic `monospace`, the same list as the pre-1.26.0 body font)
+  at 11 pt, a small side inset, and a shaded band. Code is the same face and shade for a span inside
+  a paragraph. Both toggle: pressing the shortcut again returns to Body Text and the body face.
+- **Shading follows the theme.** On screen the band is painted behind the text and never stored:
+  light gray on the Paper theme, a translucent lighter band on Dark room and Inverse. Print, print
+  preview, PDF and the book PDF paint light gray (`#eeeeee`) so a dark theme never prints dark, and
+  Full Page view, print and PDF use the same block rectangle, so the band is the same width in each.
+- **Exact whitespace; no helpers.** Runs of spaces and tabs are kept (ODF `text:s` and `text:tab`),
+  and spell check, math auto-replace (`>=` → `≥`), `\name` symbol autocomplete and smart quotes are
+  off in code, whichever face the text is in (previously the monospace-face heuristic skipped
+  Courier, the very face a Code Block uses).
+- **LibreOffice round trip.** Code Block saves as the ODF paragraph style `Preformatted_20_Text`
+  (display name *Preformatted Text*) and Code as the character style `Source_20_Text` (*Source
+  Text*), the names LibreOffice itself uses, with a light background and a fixed-pitch face. Files
+  from LibreOffice that use them open as Code Block and Code.
+- **EPUB.** Consecutive Code Block paragraphs become one `<pre><code>` (table cells too), inline
+  Code is `<code>`; the stylesheet sets them monospace with `white-space: pre-wrap` and a light
+  background. The test EPUB passes EPUBCheck in CI.
+- **Fix (affects released versions, 1.26.0 included): saving dropped the named styles from
+  `styles.xml`.** Every save from the app ran the page-layout step, which rebuilt `styles.xml`
+  from scratch and discarded the style definitions written a moment earlier for Title, Subtitle,
+  Block Quote, Caption and Bibliography. `content.xml` still named them as parents, so the text and
+  each paragraph's own indents and alignment were kept, but the style list in LibreOffice (and
+  other readers) lost the definitions and fell back to its own look. The definitions are now merged
+  back, along with the new Preformatted Text and Source Text. The page size, the per-document
+  margins (1.25.0), the header and footer and the `zwHeaderFooter` style are untouched, and a test
+  saves a document with non-default margins and a Code Block and checks both.
+- **Fix: stray indentation inside a paragraph.** The ODF writer's own pretty-printing put a
+  newline and spaces before a leading `<text:s/>` in a span, so a code span that began with
+  spaces gained extra whitespace in other readers. Those whitespace-only nodes are removed from
+  paragraphs, headings and spans before `content.xml` is saved.
+- **Tests.** New `codeblock_test` (round trip, whitespace, LibreOffice-shaped input, spell check
+  and auto-replace exemptions, print copy and a rendered page, margins and page size, mid-paragraph
+  spans); additions to `book_export_test` (EPUB), `symbols_test`, `stylefonts_test` and
+  `mainwindow_test` (shortcuts, toggling, shading in both themes, print and screen widths).
+  Assertions compare face names and shade colors, not installed fonts.
+
 ## [1.26.0] — 2026-12-06
 
 A sans-serif default body font.

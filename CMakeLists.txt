@@ -17,7 +17,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.26.0 LANGUAGES CXX)
+project(zwriter VERSION 1.27.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -562,6 +562,26 @@ if(ZWRITER_BUILD_TESTS)
   set_tests_properties(odt_package PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   # Style fonts (1.15.0): per-style font family and size, settings, ODT meta, restyle, CSS.
+  # Code Block and inline Code (1.27.0): ODT round trip and LibreOffice names,
+  # the spell-check exemption, the shaded print copy, the monospace faces.
+  add_executable(codeblock_test
+    tests/codeblock_test.cpp
+    src/DocumentMeta.cpp
+    src/DocumentIo.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/PrintLayout.cpp
+    src/WritingHighlighter.cpp
+    src/MarkdownSyntax.cpp
+    src/Theme.cpp
+  )
+  target_include_directories(codeblock_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
+  target_link_libraries(codeblock_test PRIVATE Qt6::Widgets)
+  add_test(NAME codeblock COMMAND codeblock_test)
+  set_tests_properties(codeblock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   add_executable(stylefonts_test
     tests/stylefonts_test.cpp
     src/DocumentIo.cpp

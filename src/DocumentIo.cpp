@@ -1,6 +1,7 @@
 #include "DocumentIo.hpp"
 #include "Images.hpp"
 #include "ParagraphStyles.hpp"
+#include "StyleFonts.hpp"
 #include "Alignment.hpp"
 #include "OdfXml.hpp"
 #include "ZipPackage.hpp"
@@ -96,6 +97,10 @@ QString htmlEscaped(QStringView text)
 }
 
 constexpr int kNamedStyleState = 0x5A000; // + index into ParagraphStyles::named()
+// Qt's HTML import has no way to carry a custom character property, so an ODF
+// "Source Text" span goes in with this one background colour; loadOdt() turns
+// it into ParagraphStyles::CodeSpanProperty and removes the colour.
+const QColor kCodeSpanMark(0xfe, 0x0a, 0x0b);
 constexpr char16_t kRtfBlankParagraphMark = 0xE000; // same as kBlankParagraphMark below
 
 // RTF -> simple HTML for QTextDocument: paragraphs, bold / italic / underline,
@@ -1346,6 +1351,32 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
         return css;
     };
 
+    // A paragraph in LibreOffice's "Preformatted Text" (directly, or through an
+    // automatic style whose parent it is) is a Code Block. The face and size
+    // come from the style when the paragraph has none of its own.
+    auto codeBlockCss = [&](const QString &styleName, const StyleInfo &info) -> QString {
+        const bool direct = styleName == ParagraphStyles::codeBlockName();
+        if (!direct && info.parent != ParagraphStyles::codeBlockName()) {
+            return QString();
+        }
+        QString css;
+        if (direct) { // blockCss() already marks the derived (zwriter-written) case
+            for (int i = 0; i < ParagraphStyles::named().size(); ++i) {
+                if (ParagraphStyles::named().at(i).name == ParagraphStyles::codeBlockName()) {
+                    css += QStringLiteral("-qt-user-state:%1;").arg(kNamedStyleState + i);
+                }
+            }
+        }
+        if (info.fontFamily.isEmpty()) {
+            css += QStringLiteral("font-family:'%1';").arg(monospaceFontFamilies().first());
+        }
+        if (info.fontSize.isEmpty()) {
+            css += QStringLiteral("font-size:%1pt;")
+                       .arg(QString::number(StyleFonts::entry(StyleFonts::active(), ParagraphStyles::codeBlockName()).pointSize));
+        }
+        return css;
+    };
+
     auto closeParagraph = [&]() {
         if (!inP) {
             return;
@@ -1378,6 +1409,7 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
         pendingSpace = false;
         atLineStart = true;
         QString css = blockCss(info, level);
+        css += codeBlockCss(styleName, info);
         if (generatedToc) {
             static const QRegularExpression lvlRe(QStringLiteral(R"(^Contents_20_(\d)$)"));
             const QRegularExpressionMatch m = lvlRe.match(styleName);
@@ -1541,6 +1573,14 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                 const QString style = reader.attributes().value(QStringLiteral("text:style-name")).toString();
                 const StyleInfo info = styles.value(style);
                 QString css = cssFromStyle(info);
+                if (style == ParagraphStyles::sourceTextName() || info.parent == ParagraphStyles::sourceTextName()) {
+                    // "Source Text": a code span. The face is the style's when
+                    // the span has none of its own.
+                    if (info.fontFamily.isEmpty()) {
+                        css += QStringLiteral("font-family:'%1';").arg(monospaceFontFamilies().first());
+                    }
+                    css += QStringLiteral("background-color:%1;").arg(kCodeSpanMark.name());
+                }
                 if (info.textPosition != 0) {
                     css += info.textPosition > 0 ? QStringLiteral("vertical-align:super;")
                                                  : QStringLiteral("vertical-align:sub;");
@@ -2007,6 +2047,37 @@ void applyOdtTableLayouts(QTextDocument *doc, const QList<OdtTableLayout> &layou
     batch.endEditBlock();
 }
 
+// Spans imported with kCodeSpanMark become real code spans (and lose the mark).
+void markCodeSpans(QTextDocument *doc)
+{
+    struct Run {
+        int pos, len;
+    };
+    QList<Run> runs;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            const QBrush bg = frag.charFormat().background();
+            if (frag.charFormat().hasProperty(QTextFormat::BackgroundBrush) && bg.style() == Qt::SolidPattern
+                && bg.color() == kCodeSpanMark) {
+                runs.append({frag.position(), frag.length()});
+            }
+        }
+    }
+    QTextCursor edit(doc);
+    edit.beginEditBlock();
+    for (const Run &r : std::as_const(runs)) {
+        QTextCursor c(doc);
+        c.setPosition(r.pos);
+        c.setPosition(r.pos + r.len, QTextCursor::KeepAnchor);
+        QTextCharFormat f = c.charFormat();
+        f.clearBackground();
+        f.setProperty(ParagraphStyles::CodeSpanProperty, true);
+        c.setCharFormat(f);
+    }
+    edit.endEditBlock();
+}
+
 bool loadOdt(QTextDocument *doc, const QString &path, QString *error)
 {
     ZipPackage::Package pkg;
@@ -2098,12 +2169,18 @@ bool loadOdt(QTextDocument *doc, const QString &path, QString *error)
             if (b.userState() >= kNamedStyleState && i < ParagraphStyles::named().size()) {
                 QTextBlockFormat bf = b.blockFormat();
                 bf.setProperty(ParagraphStyles::StyleNameProperty, ParagraphStyles::named().at(i).name);
+                if (ParagraphStyles::named().at(i).code && bf.leftMargin() == 0 && bf.rightMargin() == 0) {
+                    // A LibreOffice "Preformatted Text" paragraph: the style's side margins.
+                    bf.setLeftMargin(ParagraphStyles::named().at(i).left);
+                    bf.setRightMargin(ParagraphStyles::named().at(i).right);
+                }
                 c.setPosition(b.position());
                 c.setBlockFormat(bf);
                 b.setUserState(-1);
             }
         }
     }
+    markCodeSpans(doc);
     // The clean-up above is part of loading, not an edit: nothing to undo.
     doc->clearUndoRedoStacks();
     doc->setModified(false);
@@ -2599,10 +2676,14 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
     // puts fo:font-family="Sans" into every one of them, whatever the font;
     // put the format's real (first) family back.
     QHash<QString, QString> textStyleFamilies;
+    QSet<QString> codeSpanStyles; // automatic text styles that are code spans (ODF "Source Text")
     const QList<QTextFormat> formats = doc->allFormats();
     for (int i = 0; i < formats.size(); ++i) {
         if (!formats.at(i).isCharFormat()) {
             continue;
+        }
+        if (ParagraphStyles::isCodeSpan(formats.at(i).toCharFormat())) {
+            codeSpanStyles.insert(QStringLiteral("c%1").arg(i));
         }
         const QStringList fams = formats.at(i).property(QTextFormat::FontFamilies).toStringList();
         if (!fams.isEmpty() && !fams.first().isEmpty()) {
@@ -2643,7 +2724,7 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
     }
     const bool anyToc = anyGeneratedToc || (source && !source->property("zwriter.odtTocs").toStringList().isEmpty());
     if (headingStyles.isEmpty() && tables.isEmpty() && textStyleFamilies.isEmpty() && !anyFloat
-        && namedStyles.isEmpty() && !anyLineHeight && !anyToc) {
+        && namedStyles.isEmpty() && codeSpanStyles.isEmpty() && !anyLineHeight && !anyToc) {
         return true;
     }
     auto fail = [error](const QString &msg) {
@@ -2710,6 +2791,17 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
             }
         });
     }
+    if (!codeSpanStyles.isEmpty()) {
+        // Code spans are LibreOffice's "Source Text": the automatic text style
+        // Qt wrote for the run derives from it.
+        OdfXml::forEachElement(root, [&](OdfXml::Node &n) {
+            if (n.isElement(QStringLiteral("style:style"))
+                && n.attribute(QStringLiteral("style:family")) == QLatin1String("text")
+                && codeSpanStyles.contains(n.attribute(QStringLiteral("style:name")))) {
+                n.setAttribute(QStringLiteral("style:parent-style-name"), ParagraphStyles::sourceTextName());
+            }
+        });
+    }
     if (anyLineHeight) {
         // Qt writes the non-standard style:line-height; ODF readers want fo:line-height.
         OdfXml::forEachElement(root, [](OdfXml::Node &n) {
@@ -2722,14 +2814,42 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
     if (anyToc && source && !patchRestoredTocs(root, doc, source)) {
         return fail(QStringLiteral("could not restore the table of contents"));
     }
+    // Qt's writer indents child elements of a span ("\n          <text:s/>"): in a
+    // paragraph that whitespace would read as a stray space in other readers
+    // (it matters in code, where every space counts). A whitespace-only text
+    // node with a line break is never content: drop it.
+    OdfXml::forEachElement(root, [](OdfXml::Node &n) {
+        if (!n.isElement(QStringLiteral("text:p")) && !n.isElement(QStringLiteral("text:h"))
+            && !n.isElement(QStringLiteral("text:span"))) {
+            return;
+        }
+        std::erase_if(n.children, [](const OdfXml::Node &c) {
+            return c.kind == OdfXml::Node::Text && c.text.contains(QLatin1Char('\n')) && c.text.trimmed().isEmpty();
+        });
+    });
     pkg.setMember(QStringLiteral("content.xml"), OdfXml::serialize(root));
-    if (!namedStyles.isEmpty()) {
+    if (!namedStyles.isEmpty() || !codeSpanStyles.isEmpty()) {
         // styles.xml with the named styles (LibreOffice lists them by name),
         // and its manifest entry.
         QString defs;
+        const QString monoFace = monospaceFontFamilies().first().toHtmlEscaped();
         for (const ParagraphStyles::Style &st : ParagraphStyles::named()) {
             auto pt = [](qreal px) { return QString::number(ParagraphStyles::pxToPt(px), 'f', 2) + QStringLiteral("pt"); };
             const Qt::Alignment a = st.align & Qt::AlignHorizontal_Mask;
+            if (st.code) {
+                // LibreOffice's "Preformatted Text": its standard name and
+                // display name, a fixed-pitch face and a light gray shade.
+                defs += QStringLiteral("<style:style style:name=\"%1\" style:display-name=\"%2\" style:family=\"paragraph\" "
+                                       "style:class=\"text\"><style:paragraph-properties fo:margin-left=\"%3\" "
+                                       "fo:margin-right=\"%4\" fo:margin-top=\"%5\" fo:margin-bottom=\"%6\" "
+                                       "fo:background-color=\"%7\" fo:text-align=\"start\"/><style:text-properties "
+                                       "fo:font-family=\"%8\" style:font-family-generic=\"modern\" "
+                                       "style:font-pitch=\"fixed\" fo:font-size=\"%9pt\"/></style:style>")
+                            .arg(st.name, st.odfDisplay, pt(st.left), pt(st.right), pt(st.top), pt(st.bottom),
+                                 ParagraphStyles::printCodeShade().name(), monoFace)
+                            .arg(st.pointSize);
+                continue;
+            }
             defs += QStringLiteral("<style:style style:name=\"%1\" style:display-name=\"%2\" style:family=\"paragraph\" "
                                    "style:class=\"text\"><style:paragraph-properties fo:margin-left=\"%3\" "
                                    "fo:margin-right=\"%4\" fo:text-indent=\"%5\" fo:margin-top=\"%6\" "
@@ -2741,6 +2861,11 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
                         .arg(st.weight >= 600 ? QStringLiteral("bold") : QStringLiteral("normal"),
                              st.italic ? QStringLiteral("italic") : QStringLiteral("normal"));
         }
+        // "Source Text", the character style of a code span.
+        defs += QStringLiteral("<style:style style:name=\"%1\" style:display-name=\"Source Text\" style:family=\"text\">"
+                               "<style:text-properties fo:font-family=\"%2\" style:font-family-generic=\"modern\" "
+                               "style:font-pitch=\"fixed\" fo:background-color=\"%3\"/></style:style>")
+                    .arg(ParagraphStyles::sourceTextName(), monoFace, ParagraphStyles::printCodeShade().name());
         pkg.setMember(QStringLiteral("styles.xml"),
                       QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                                         "<office:document-styles xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "

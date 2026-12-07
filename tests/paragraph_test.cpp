@@ -105,8 +105,10 @@ void testNamed()
     check(styleOf(cleared).isEmpty() && cleared.leftMargin() == 0 && cleared.textIndent() == 0
               && !(cleared.alignment() & Qt::AlignHCenter),
           "S clearing a named style returns to plain geometry", geo(cleared));
-    check(named().size() == 5 && find(QStringLiteral("Subtitle")) && find(QStringLiteral("Caption")),
-          "S five named styles: Title, Subtitle, Block Quote, Caption, Bibliography");
+    check(named().size() == 6 && find(QStringLiteral("Subtitle")) && find(QStringLiteral("Caption"))
+              && find(QStringLiteral("Preformatted_20_Text")) && find(QStringLiteral("Preformatted Text"))
+              && find(QStringLiteral("Preformatted_20_Text"))->code,
+          "S six named styles: Title, Subtitle, Block Quote, Caption, Bibliography, Code Block");
 }
 
 void testIndent()

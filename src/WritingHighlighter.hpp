@@ -10,7 +10,9 @@
 // The editor's one QSyntaxHighlighter. A document can only usefully carry one
 // (a second highlighter's formats replace the first's), so spell-check
 // underlines and Markdown inline styling live in the same class:
-//   - ODT / TXT / RTF documents: spell check only (as before).
+//   - ODT / TXT / RTF documents: spell check (not inside a Code Block or a code
+//     span, 1.27.0) and the faint shading of inline code spans, which follows
+//     the theme and is never saved.
 //   - Markdown mode: headings, **strong**, *emphasis*, `code`, fenced code,
 //     links, lists and blockquotes are styled in place while the markup stays
 //     in the text, drawn in the theme's quieter "markup" colour. Misspellings
@@ -51,4 +53,5 @@ private:
     QColor m_code;
     QColor m_link;
     QColor m_quote;
+    bool m_darkPage = false;
 };

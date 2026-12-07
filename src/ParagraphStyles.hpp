@@ -9,6 +9,7 @@
 // fields (left/right margin, text indent, top/bottom margin, line height),
 // all in document pixels (96 per inch).
 
+#include <QColor>
 #include <QString>
 #include <QStringList>
 #include <QTextBlockFormat>
@@ -20,6 +21,22 @@ class QTextDocument;
 namespace ParagraphStyles {
 
 constexpr int StyleNameProperty = QTextFormat::UserProperty + 0x5A01;
+// Inline Code (1.27.0): a character format flagged as a code span. Saved as the
+// ODF character style "Source Text".
+constexpr int CodeSpanProperty = QTextFormat::UserProperty + 0x5A02;
+
+// ODF names of the two code styles: LibreOffice's built-in "Preformatted Text"
+// paragraph style and "Source Text" character style.
+inline const QString &codeBlockName() // "Preformatted_20_Text" (shown as "Code Block")
+{
+    static const QString n = QStringLiteral("Preformatted_20_Text");
+    return n;
+}
+inline const QString &sourceTextName() // "Source_20_Text"
+{
+    static const QString n = QStringLiteral("Source_20_Text");
+    return n;
+}
 
 struct Style {
     QString name;    // ODF style name, also stored on the block
@@ -29,12 +46,38 @@ struct Style {
     qreal pointSize = 12;
     int weight = 400;
     bool italic = false;
+    bool code = false;       // Code Block: monospace face, shaded, exact whitespace
+    QString odfDisplay;      // display-name written to ODF when it differs from `display`
 };
 
-// Title, Subtitle, Block Quote, Caption, Bibliography (in menu order).
+// Title, Subtitle, Block Quote, Caption, Bibliography, Code Block (in menu order).
 const QList<Style> &named();
 const Style *find(const QString &name);
 QString styleOf(const QTextBlockFormat &format); // "" = Body Text / Heading
+
+// Code (1.27.0). A Code Block is a paragraph with the Code Block named style;
+// a code span is a run whose char format has CodeSpanProperty. Spell check,
+// math auto-replace, symbol autocomplete and smart quotes stay out of both.
+bool isCodeBlock(const QTextBlockFormat &format);
+bool isCodeSpan(const QTextCharFormat &format);
+bool inCode(const QTextBlockFormat &block, const QTextCharFormat &typing);
+// Turns the code span on or off for the selection (text only, one undo step).
+// Off puts the paragraph's own face back (the body or heading face).
+void setCodeSpan(QTextCursor cursor, bool on);
+// True when every character of the selection (or the character before a bare
+// caret) is a code span.
+bool allCodeSpan(const QTextCursor &cursor);
+// The char format a bare caret gets when the code span is switched on / off.
+QTextCharFormat codeSpanFormat(bool on);  // `off` carries no face: set faceFor() yourself
+// The face of a paragraph of `block`'s style, as written onto its runs.
+QStringList faceFor(const QTextBlockFormat &block);
+
+// Light shading of a code paragraph / span as printed and exported, and the
+// tints the editor paints under them on each theme (the page is light on
+// Paper, dark on Dark room / Inverse).
+QColor printCodeShade();
+QColor editorCodeShade(bool darkPage);
+QColor editorCodeSpanShade(bool darkPage);
 
 // Applies a named style to every block the cursor's selection touches (or
 // clears it with name ""). Undoable as one step.
