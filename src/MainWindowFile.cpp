@@ -305,6 +305,7 @@ void MainWindow::resetDocument(bool markdown)
     }
     forgetPageNumberState();
     setDocumentPageSize(QPageSize(PageSetup::newDocumentSizeId()), false);
+    resetDocumentMargins();
     setMarkdownMode(markdown);
     applyDocumentDefaults();
     applyFullPageView(); // clear() resets the page margins/size
@@ -433,7 +434,7 @@ DocumentIo::SavePatch MainWindow::odtSavePatch(const QTextDocument *doc, const D
 {
     OdtPageStyle page;
     if (m_printer) {
-        const QPageLayout layout = m_printer->pageLayout();
+        const QPageLayout layout = documentPageLayout();
         page.sheetMm = PrintLayout::sheetSizeMm(layout);
         page.marginsMm = layout.margins(QPageLayout::Millimeter);
         page.landscape = layout.orientation() == QPageLayout::Landscape;
@@ -601,6 +602,15 @@ bool MainWindow::openPath(const QString &path)
             setDocumentPageSize(PageSetup::sizeFromMm(sheetMm), landscape);
         } else {
             setDocumentPageSize(QPageSize(PageSetup::kLegacySizeId), false);
+        }
+        // The margins the file stores (1.25.0); a file that stores none, and
+        // any Markdown or text file, uses the defaults.
+        QMarginsF stored;
+        const QMarginsF defaults = PageSetup::defaultMarginsMm();
+        if (fmt == DocumentIo::Format::Odt && OdtMeta::readPageMarginsFromOdt(path, &stored, defaults)) {
+            setDocumentMargins(stored);
+        } else {
+            setDocumentMargins(defaults);
         }
     }
     if (fmt == DocumentIo::Format::Odt) {
@@ -955,8 +965,7 @@ bool MainWindow::exportPdfTo(const QString &path)
     pdf.setOutputFileName(path);
     pdf.setPageSize(m_printer->pageLayout().pageSize());
     pdf.setPageOrientation(m_printer->pageLayout().orientation());
-    pdf.setPageMargins(m_printer->pageLayout().margins(QPageLayout::Millimeter),
-                       QPageLayout::Millimeter);
+    pdf.setPageMargins(m_marginsMm, QPageLayout::Millimeter);
 
     doPrint(&pdf);
     statusBar()->showMessage(QStringLiteral("Exported PDF: %1").arg(QFileInfo(path).fileName()), 4000);
@@ -975,7 +984,7 @@ void MainWindow::doPrint(QPrinter *printer)
     const bool savedFullPage = printer->fullPage();
     printer->setFullPage(true);
 
-    const QPageLayout layout = printer->pageLayout();
+    const QPageLayout layout = layoutFor(printer);
     PrintLayout::Page page;
     page.sheetMm = PrintLayout::sheetSizeMm(layout);
     page.marginsMm = layout.margins(QPageLayout::Millimeter);
@@ -1009,7 +1018,14 @@ void MainWindow::filePrint()
 
 QPageLayout MainWindow::documentPageLayout() const
 {
-    return m_printer ? m_printer->pageLayout() : QPageLayout();
+    return m_printer ? layoutFor(m_printer) : QPageLayout();
+}
+
+QPageLayout MainWindow::layoutFor(const QPrinter *printer) const
+{
+    const QPageLayout base = printer->pageLayout();
+    return QPageLayout(base.pageSize(), base.orientation(), m_marginsMm, QPageLayout::Millimeter,
+                       QMarginsF(0, 0, 0, 0));
 }
 
 void MainWindow::setDocumentPageSize(const QPageSize &size, bool landscape)
@@ -1019,13 +1035,50 @@ void MainWindow::setDocumentPageSize(const QPageSize &size, bool landscape)
     }
     m_printer->setPageSize(size.isValid() ? size : QPageSize(PageSetup::kLegacySizeId));
     m_printer->setPageOrientation(landscape ? QPageLayout::Landscape : QPageLayout::Portrait);
+    // A smaller sheet may leave too little text area for the margins.
+    setDocumentMargins(m_marginsMm);
+}
+
+bool MainWindow::setDocumentMargins(const QMarginsF &marginsMm)
+{
+    if (!m_printer) {
+        return false;
+    }
+    const QSizeF sheet = PrintLayout::sheetSizeMm(m_printer->pageLayout());
+    const QMarginsF clamped = PageSetup::clampMarginsMm(marginsMm, sheet);
+    const bool changed = !PageSetup::sameMarginsMm(clamped, m_marginsMm);
+    m_marginsMm = clamped;
+    // Page Setup and the print dialogs start from the printer's margins. A
+    // printer that refuses them (its own minimum) does not matter: printing
+    // paints the whole sheet and uses m_marginsMm.
+    m_printer->setPageMargins(m_marginsMm, QPageLayout::Millimeter);
+    return changed;
+}
+
+void MainWindow::resetDocumentMargins()
+{
+    setDocumentMargins(PageSetup::defaultMarginsMm());
+}
+
+bool MainWindow::changeDocumentMargins(const QMarginsF &marginsMm)
+{
+    const bool changed = setDocumentMargins(marginsMm);
+    if (changed) {
+        applyFullPageView(); // the page, guides, ruler and column, either view
+        m_editor->viewport()->update();
+        if (m_currentFormat == DocumentIo::Format::Odt) {
+            m_editor->document()->setModified(true); // the margins are saved in the .odt
+        }
+    }
+    return changed;
 }
 
 void MainWindow::filePageSizeAndUnits()
 {
     const QPageLayout before = m_printer->pageLayout();
     PageSettingsDialog dlg(m_ruler ? m_ruler->unit() : PageSetup::rulerUnit(), before.pageSize(),
-                           PageSetup::newDocumentSizeId(), this);
+                           PageSetup::newDocumentSizeId(), m_marginsMm, PageSetup::defaultMarginsMm(),
+                           before.orientation() == QPageLayout::Landscape, this);
     if (dlg.exec() != QDialog::Accepted) {
         return;
     }
@@ -1034,6 +1087,9 @@ void MainWindow::filePageSizeAndUnits()
         m_ruler->setUnit(dlg.unit());
     }
     PageSetup::setNewDocumentSizeId(dlg.newDocumentSize());
+    if (dlg.useMarginsForNewDocuments()) {
+        PageSetup::setDefaultMarginsMm(dlg.marginsMm());
+    }
     const QPageSize size = dlg.documentSize();
     if (!size.isEquivalentTo(before.pageSize())) {
         setDocumentPageSize(size, before.orientation() == QPageLayout::Landscape);
@@ -1043,6 +1099,7 @@ void MainWindow::filePageSizeAndUnits()
             m_editor->document()->setModified(true); // the size is saved in the .odt
         }
     }
+    changeDocumentMargins(dlg.marginsMm());
 }
 
 void MainWindow::filePageSetup()
@@ -1055,9 +1112,18 @@ void MainWindow::filePageSetup()
                                 || after.orientation() != before.orientation())) {
             m_editor->document()->setModified(true); // saved with the document now
         }
+        // Margins are this document's (1.25.0); only a change made in the
+        // dialog counts, whatever the printer made of the margins it was given.
+        const QMarginsF edited = after.margins(QPageLayout::Millimeter);
+        const bool marginsEdited = !PageSetup::sameMarginsMm(edited, before.margins(QPageLayout::Millimeter));
+        // A new sheet may not fit the margins: re-clamp (and re-sync the printer).
+        setDocumentMargins(marginsEdited ? edited : m_marginsMm);
         savePrinterSettings();
         applyFullPageView(); // new sheet size / orientation / margins, either view
         m_editor->viewport()->update();
+        if (marginsEdited && m_currentFormat == DocumentIo::Format::Odt) {
+            m_editor->document()->setModified(true);
+        }
     }
 }
 

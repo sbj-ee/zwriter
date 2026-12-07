@@ -12,6 +12,7 @@
 
 #include <QMainWindow>
 #include <QTextCharFormat>
+#include <QMarginsF>
 #include <QPageLayout>
 #include <QPageSize>
 #include <QDateTime>
@@ -138,9 +139,16 @@ public:
     QString saveStartDir(const QString &bookDir) const;
     void setCurrentPathForTest(const QString &path) { m_currentPath = path; }
     bool openPathForTest(const QString &path) { return openPath(path); }
-    // The open document's sheet (1.12.0); public for tests.
+    // The open document's sheet, orientation and margins (size 1.12.0, margins 1.25.0).
     QPageLayout documentPageLayout() const;
+    // Margins in mm: left, top, right, bottom.
+    QMarginsF documentMarginsMm() const { return m_marginsMm; }
     void setDocumentPageSizeForTest(const QPageSize &size) { setDocumentPageSize(size, false); applyFullPageView(); }
+    void setDocumentMarginsForTest(const QMarginsF &marginsMm) { setDocumentMargins(marginsMm); applyFullPageView(); }
+    // What File > Page Size, Margins & Ruler Units… and Page Setup do with new
+    // margins: apply them, redraw, and mark an .odt document modified (the
+    // margins are saved in it). Returns true when they changed.
+    bool changeDocumentMargins(const QMarginsF &marginsMm);
     int alignKeptTocTabs();
     QString bookExportStartDir() const;
     // Folder the Open dialog starts in (1.11.3): the open book's folder, else
@@ -309,6 +317,15 @@ private:
     void loadPrinterSettings();
     // The open document's sheet (1.12.0: per document; see PageSetup.hpp).
     void setDocumentPageSize(const QPageSize &size, bool landscape);
+    // The open document's margins (1.25.0): clamped to the sheet, kept in
+    // m_marginsMm (the one copy every consumer reads) and mirrored to
+    // m_printer so Page Setup and the print dialogs start from them.
+    // Returns true when they changed.
+    bool setDocumentMargins(const QMarginsF &marginsMm);
+    // Margins a new or marginless document starts with.
+    void resetDocumentMargins();
+    // `printer`'s sheet with this document's margins.
+    QPageLayout layoutFor(const QPrinter *printer) const;
     void savePrinterSettings() const;
     void revealHideAway();
     void scheduleHideAway();
@@ -515,6 +532,7 @@ private:
     QAction *m_tableSplitAction = nullptr;
     QAction *m_tableHeaderAction = nullptr;
     QPrinter *m_printer = nullptr;
+    QMarginsF m_marginsMm{25.4, 25.4, 25.4, 25.4}; // per document (1.25.0)
     // Side panes (PreviewPane.cpp / LibrarySidebar.cpp): library | desk | preview.
     QSplitter *m_splitter = nullptr;
     LibrarySidebar *m_library = nullptr;
