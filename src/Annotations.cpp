@@ -13,6 +13,8 @@
 #include <QTextFragment>
 #include <QTextLayout>
 #include <QVariantMap>
+#include <QDateTime>
+#include <functional>
 
 namespace Annotations {
 namespace {
@@ -54,6 +56,45 @@ void storeXml(QTextDocument *doc, const QString &name, const QString &xml)
     QVariantMap map = xmlMap(doc);
     map.insert(name, xml);
     doc->setProperty(kXmlMapProperty, map);
+}
+
+// Replies (1.29.0): LibreOffice writes a reply as its own office:annotation
+// with loext:parent-name = the office:name of the thread's first comment, right
+// after that comment. A reply has no anchor of its own; it is listed here, in
+// order, under its parent and written back after the parent's start.
+constexpr auto kRepliesProperty = "zwriter.annotationReplies"; // QVariantMap: parent -> QStringList
+
+QVariantMap repliesMap(const QTextDocument *doc)
+{
+    return doc ? doc->property(kRepliesProperty).toMap() : QVariantMap();
+}
+
+void addReplyName(QTextDocument *doc, const QString &parent, const QString &name)
+{
+    QVariantMap map = repliesMap(doc);
+    QStringList list = map.value(parent).toStringList();
+    if (!list.contains(name)) {
+        list.append(name);
+    }
+    map.insert(parent, list);
+    doc->setProperty(kRepliesProperty, map);
+}
+
+// The replies of `name` (and theirs, depth first), in order.
+QStringList replyChain(const QVariantMap &replies, const QString &name, int depth = 0)
+{
+    QStringList out;
+    if (depth > 32) {
+        return out;
+    }
+    for (const QString &r : replies.value(name).toStringList()) {
+        if (r == name || out.contains(r)) {
+            continue;
+        }
+        out.append(r);
+        out += replyChain(replies, r, depth + 1);
+    }
+    return out;
 }
 
 QString bodyOf(const OdfXml::Node &ann)
@@ -242,6 +283,13 @@ void walkInline(const OdfXml::Node &n, const OdfXml::Node *next, QTextDocument *
     }
     if (n.isElement(QStringLiteral("office:annotation"))) {
         Data d = dataFromNode(n, generated);
+        const QString parent = n.attribute(QStringLiteral("loext:parent-name"));
+        if (!parent.isEmpty() && parent != d.name && xmlMap(doc).contains(parent)) {
+            // A reply: no anchor of its own, kept with its thread.
+            storeXml(doc, d.name, d.xml);
+            addReplyName(doc, parent, d.name);
+            return;
+        }
         storeXml(doc, d.name, d.xml);
         Pending p;
         p.data = d;
@@ -297,6 +345,7 @@ struct Event {
     bool isEnd = false;
     QString name;
     QString xml;
+    QStringList replyXml; // written right after the start, in order
     bool done = false;
 };
 
@@ -322,11 +371,18 @@ Plan planFor(const QTextDocument *doc, const QVariantMap &xmls)
 {
     Plan plan;
     QHash<QString, RunState> state;
+    const QVariantMap replies = repliesMap(doc);
     auto addStart = [&](int bi, int pos, const QString &name) {
         Event e;
         e.pos = pos;
         e.name = name;
         e.xml = xmls.value(name).toString();
+        for (const QString &r : replyChain(replies, name)) {
+            const QString x = xmls.value(r).toString();
+            if (!x.isEmpty()) {
+                e.replyXml.append(x);
+            }
+        }
         plan.events[bi].append(e);
     };
     auto addEnd = [&](int bi, int pos, const QString &name) {
@@ -478,6 +534,12 @@ void emitUpTo(QList<Event> *ev, int offset, std::vector<OdfXml::Node> *out)
                 std::vector<OdfXml::Node> nodes;
                 if (!e.xml.isEmpty() && OdfXml::parseFragment(e.xml, &nodes) && !nodes.empty()) {
                     out->push_back(std::move(nodes.front()));
+                    for (const QString &r : e.replyXml) {
+                        std::vector<OdfXml::Node> rn;
+                        if (OdfXml::parseFragment(r, &rn) && !rn.empty()) {
+                            out->push_back(std::move(rn.front()));
+                        }
+                    }
                 }
             }
         }
@@ -675,6 +737,26 @@ void insertIntoOdt(OdfXml::Node &root, const QTextDocument *doc)
     }
 }
 
+namespace {
+Data dataFor(const QVariantMap &xmls, const QString &name)
+{
+    Data d;
+    d.name = name;
+    d.xml = xmls.value(name).toString();
+    if (!d.xml.isEmpty()) {
+        std::vector<OdfXml::Node> nodes;
+        if (OdfXml::parseFragment(d.xml, &nodes) && !nodes.empty()) {
+            int gen = 0;
+            d = dataFromNode(nodes.front(), &gen);
+            d.name = name;
+            d.resolved = nodes.front().attribute(QStringLiteral("loext:resolved")) == QLatin1String("true");
+            d.parent = nodes.front().attribute(QStringLiteral("loext:parent-name"));
+        }
+    }
+    return d;
+}
+} // namespace
+
 QList<Data> all(const QTextDocument *doc)
 {
     QList<Data> out;
@@ -682,27 +764,47 @@ QList<Data> all(const QTextDocument *doc)
         return out;
     }
     const QVariantMap xmls = xmlMap(doc);
-    QSet<QString> seen;
+    const QVariantMap replies = repliesMap(doc);
+    QStringList order;
+    QHash<QString, QPair<int, int>> span; // first anchored position, end of the last one
+    QHash<QString, bool> isPoint;
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
         for (auto it = b.begin(); !it.atEnd(); ++it) {
-            for (const QString &name : anchoredNames(it.fragment())) {
-                if (!seen.contains(name)) {
-                    seen.insert(name);
-                    Data d;
-                    d.name = name;
-                    d.xml = xmls.value(name).toString();
-                    if (!d.xml.isEmpty()) {
-                        std::vector<OdfXml::Node> nodes;
-                        if (OdfXml::parseFragment(d.xml, &nodes) && !nodes.empty()) {
-                            int gen = 0;
-                            d = dataFromNode(nodes.front(), &gen);
-                            d.name = name;
-                        }
-                    }
-                    d.range = !it.fragment().charFormat().boolProperty(PointProperty);
-                    out.append(d);
+            const QTextFragment frag = it.fragment();
+            for (const QString &name : anchoredNames(frag)) {
+                if (!span.contains(name)) {
+                    order.append(name);
+                    span.insert(name, {frag.position(), frag.position() + frag.length()});
+                    isPoint.insert(name, frag.charFormat().boolProperty(PointProperty));
+                } else {
+                    span[name].second = frag.position() + frag.length();
                 }
             }
+        }
+    }
+    for (const QString &name : order) {
+        if (!xmls.contains(name)) {
+            continue;
+        }
+        Data d = dataFor(xmls, name);
+        d.range = !isPoint.value(name);
+        d.thread = name;
+        d.anchorStart = span.value(name).first;
+        d.anchorEnd = span.value(name).second;
+        out.append(d);
+        for (const QString &r : replyChain(replies, name)) {
+            if (!xmls.contains(r)) {
+                continue;
+            }
+            Data rd = dataFor(xmls, r);
+            rd.thread = name;
+            rd.isReply = true;
+            if (rd.parent.isEmpty()) {
+                rd.parent = name;
+            }
+            rd.anchorStart = d.anchorStart;
+            rd.anchorEnd = d.anchorEnd;
+            out.append(rd);
         }
     }
     return out;
@@ -744,7 +846,7 @@ QList<Data> at(const QTextDocument *doc, int position)
     }
     const QList<Data> everything = all(doc);
     for (const Data &d : everything) {
-        if (names.contains(d.name)) {
+        if (names.contains(d.thread)) {
             out.append(d);
         }
     }
@@ -881,6 +983,221 @@ QString plainTextWithoutComments(const QTextDocument *doc)
     text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
     text.replace(QChar::LineSeparator, QLatin1Char('\n'));
     return text;
+}
+
+
+// ------------------------------------------------------------- editing (1.29.0)
+
+namespace {
+
+QString uniqueName(const QTextDocument *doc)
+{
+    const QVariantMap xmls = xmlMap(doc);
+    int n = xmls.size() + 1;
+    QString name;
+    do {
+        name = QStringLiteral("__Annotation__zw%1").arg(n++);
+    } while (xmls.contains(name));
+    return name;
+}
+
+void setBody(OdfXml::Node *ann, const QString &text)
+{
+    std::erase_if(ann->children, [](const OdfXml::Node &c) {
+        return c.isElement(QStringLiteral("text:p")) || c.isElement(QStringLiteral("text:h"))
+            || c.isElement(QStringLiteral("text:list")) || (c.kind == OdfXml::Node::Text && c.text.trimmed().isEmpty());
+    });
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        OdfXml::Node p = OdfXml::Node::element(QStringLiteral("text:p"));
+        if (!line.isEmpty()) {
+            p.children.push_back(OdfXml::Node::textNode(line));
+        }
+        ann->children.push_back(std::move(p));
+    }
+}
+
+QString newAnnotationXml(const QString &name, const QString &parent, const QString &author, const QDateTime &when,
+                         const QString &text)
+{
+    QList<QPair<QString, QString>> attrs{{QStringLiteral("office:name"), name}};
+    if (!parent.isEmpty()) {
+        attrs.append({QStringLiteral("loext:parent-name"), parent});
+    }
+    attrs.append({QStringLiteral("loext:resolved"), QStringLiteral("false")});
+    OdfXml::Node ann = OdfXml::Node::element(QStringLiteral("office:annotation"), attrs);
+    OdfXml::Node creator = OdfXml::Node::element(QStringLiteral("dc:creator"));
+    creator.children.push_back(OdfXml::Node::textNode(author));
+    OdfXml::Node date = OdfXml::Node::element(QStringLiteral("dc:date"));
+    date.children.push_back(OdfXml::Node::textNode(odfDate(when)));
+    ann.children.push_back(std::move(creator));
+    ann.children.push_back(std::move(date));
+    setBody(&ann, text);
+    return OdfXml::serializeNode(ann);
+}
+
+bool editXml(QTextDocument *doc, const QString &name, const std::function<void(OdfXml::Node *)> &fn)
+{
+    const QString xml = xmlMap(doc).value(name).toString();
+    std::vector<OdfXml::Node> nodes;
+    if (xml.isEmpty() || !OdfXml::parseFragment(xml, &nodes) || nodes.empty()) {
+        return false;
+    }
+    fn(&nodes.front());
+    storeXml(doc, name, OdfXml::serializeNode(nodes.front()));
+    doc->setModified(true);
+    return true;
+}
+
+// The thread a name belongs to (itself when it is not a reply).
+QString threadOf(const QTextDocument *doc, const QString &name)
+{
+    const QVariantMap replies = repliesMap(doc);
+    for (auto it = replies.cbegin(); it != replies.cend(); ++it) {
+        if (it.value().toStringList().contains(name)) {
+            return threadOf(doc, it.key());
+        }
+    }
+    return name;
+}
+
+} // namespace
+
+QString odfDate(const QDateTime &when)
+{
+    // Local wall-clock time without an offset, as LibreOffice writes dc:date.
+    // (LibreOffice reads an offset by converting to UTC, so a comment written
+    // with "-06:00" would show six hours later there.)
+    return when.toLocalTime().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss"));
+}
+
+QString insertComment(QTextCursor *cursor, const QString &author, const QString &text, const QDateTime &when)
+{
+    if (!cursor || !cursor->document()) {
+        return QString();
+    }
+    QTextDocument *doc = cursor->document();
+    const QString name = uniqueName(doc);
+    storeXml(doc, name, newAnnotationXml(name, QString(), author, when, text));
+    cursor->beginEditBlock();
+    if (cursor->hasSelection() && cursor->selectionEnd() > cursor->selectionStart()) {
+        markRange(doc, cursor->selectionStart(), cursor->selectionEnd() - 1, name, false);
+    } else {
+        const int mark = insertPointMark(doc, cursor->position());
+        markRange(doc, mark, mark, name, true);
+        cursor->setPosition(mark + 1);
+    }
+    cursor->endEditBlock();
+    doc->setModified(true);
+    return name;
+}
+
+QString addReply(QTextDocument *doc, const QString &to, const QString &author, const QString &text,
+                 const QDateTime &when)
+{
+    if (!doc || !xmlMap(doc).contains(to)) {
+        return QString();
+    }
+    const QString thread = threadOf(doc, to);
+    const QString name = uniqueName(doc);
+    storeXml(doc, name, newAnnotationXml(name, thread, author, when, text));
+    addReplyName(doc, thread, name);
+    doc->setModified(true);
+    return name;
+}
+
+bool setCommentText(QTextDocument *doc, const QString &name, const QString &text)
+{
+    return doc && editXml(doc, name, [&](OdfXml::Node *ann) { setBody(ann, text); });
+}
+
+bool setResolved(QTextDocument *doc, const QString &name, bool resolved)
+{
+    return doc && editXml(doc, name, [&](OdfXml::Node *ann) {
+        ann->setAttribute(QStringLiteral("loext:resolved"), resolved ? QStringLiteral("true") : QStringLiteral("false"));
+    });
+}
+
+bool removeComment(QTextDocument *doc, const QString &name)
+{
+    if (!doc || !xmlMap(doc).contains(name)) {
+        return false;
+    }
+    // A reply: take it out of its thread.
+    QVariantMap replies = repliesMap(doc);
+    for (auto it = replies.begin(); it != replies.end(); ++it) {
+        QStringList list = it.value().toStringList();
+        if (list.removeAll(name) > 0) {
+            it.value() = list;
+            doc->setProperty(kRepliesProperty, replies);
+            doc->setModified(true);
+            return true;
+        }
+    }
+    // A thread: drop its anchor (the text stays; a point mark goes). The XML
+    // stays in the store so Undo brings the comment back with its anchor.
+    struct Change {
+        int from;
+        int to;
+        QTextCharFormat format;
+        bool removeChars;
+    };
+    QList<Change> changes;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            QTextCharFormat f = frag.charFormat();
+            QStringList names = namesOf(f, NamesProperty);
+            if (!names.contains(name)) {
+                continue;
+            }
+            names.removeAll(name);
+            const bool point = f.boolProperty(PointProperty);
+            for (const int prop : {StartProperty, EndProperty}) {
+                QStringList l = namesOf(f, prop);
+                l.removeAll(name);
+                if (l.isEmpty()) {
+                    f.clearProperty(prop);
+                } else {
+                    f.setProperty(prop, l);
+                }
+            }
+            if (names.isEmpty()) {
+                f.clearProperty(NamesProperty);
+                f.clearProperty(PointProperty);
+            } else {
+                f.setProperty(NamesProperty, names);
+            }
+            changes.append({frag.position(), frag.position() + frag.length(), f, point && names.isEmpty()});
+        }
+    }
+    if (changes.isEmpty()) {
+        return false;
+    }
+    QTextCursor c(doc);
+    c.beginEditBlock();
+    for (int i = changes.size() - 1; i >= 0; --i) {
+        const Change &ch = changes.at(i);
+        QTextCursor r(doc);
+        r.setPosition(ch.from);
+        r.setPosition(ch.to, QTextCursor::KeepAnchor);
+        r.setCharFormat(ch.format);
+        if (ch.removeChars) {
+            // Only the zero-width marks; text typed after a point comment stays.
+            const QString text = r.selectedText();
+            for (int k = text.size() - 1; k >= 0; --k) {
+                if (text.at(k) == QChar(kPointMark)) {
+                    QTextCursor m(doc);
+                    m.setPosition(ch.from + k);
+                    m.setPosition(ch.from + k + 1, QTextCursor::KeepAnchor);
+                    m.removeSelectedText();
+                }
+            }
+        }
+    }
+    c.endEditBlock();
+    doc->setModified(true);
+    return true;
 }
 
 QColor rangeShade(bool darkTheme)

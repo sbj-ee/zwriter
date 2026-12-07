@@ -6,8 +6,10 @@
 #include <QStringList>
 #include <QList>
 #include <QColor>
+#include <QDateTime>
 
 class QPainter;
+class QTextCursor;
 class QPoint;
 class QRectF;
 class QWidget;
@@ -30,6 +32,12 @@ struct Data {
     QString text; // comment body, paragraphs joined with newlines
     QString xml;  // the office:annotation element, written back as-is
     bool range = false;
+    bool resolved = false;  // loext:resolved
+    bool isReply = false;
+    QString parent;         // loext:parent-name of a reply
+    QString thread;         // the name of the thread's first comment
+    int anchorStart = -1;   // document positions of the anchor (a reply: its thread's)
+    int anchorEnd = -1;
 };
 
 // After the ODT body has been imported, attach comments from content.xml to
@@ -42,6 +50,8 @@ bool present(const QTextDocument *doc);
 // xmlns:loext on the root when they are missing.
 void insertIntoOdt(OdfXml::Node &root, const QTextDocument *doc);
 
+// Every comment in document order: each thread's first comment, then its
+// replies.
 QList<Data> all(const QTextDocument *doc);
 QList<Data> at(const QTextDocument *doc, int position);
 QString tooltipText(const QList<Data> &anns);
@@ -58,6 +68,20 @@ void removeMarksFromClone(const QTextDocument *original, QTextDocument *clone);
 // Format → Clear Formatting: set `plain` on the selection but keep each
 // character's comment anchor properties.
 void setCharFormatKeepingComments(QTextCursor *cursor, const QTextCharFormat &plain);
+
+// Editing (1.29.0). A selection gets a range comment, a cursor a point comment
+// (a zero-width mark). Replies are linked the way LibreOffice links them
+// (loext:parent-name = the thread's first comment). Delete keeps the anchored
+// text. Each call marks the document modified.
+QString insertComment(QTextCursor *cursor, const QString &author, const QString &text,
+                      const QDateTime &when = QDateTime::currentDateTime());
+QString addReply(QTextDocument *doc, const QString &to, const QString &author, const QString &text,
+                 const QDateTime &when = QDateTime::currentDateTime());
+bool setCommentText(QTextDocument *doc, const QString &name, const QString &text);
+bool setResolved(QTextDocument *doc, const QString &name, bool resolved);
+bool removeComment(QTextDocument *doc, const QString &name);
+// dc:date as LibreOffice writes it: local time, no offset.
+QString odfDate(const QDateTime &when);
 
 // Painted only (not stored): a light highlight on a range, a small mark at a
 // point comment. darkTheme picks a lighter veil on the dark page colours.
