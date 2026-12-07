@@ -20,7 +20,7 @@ Public repository: https://github.com/sbj-ee/zwriter
 
 ## Status
 
-**1.25.1** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
+**1.26.0** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
 [Releases page](https://github.com/sbj-ee/zwriter/releases); changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install
@@ -88,7 +88,7 @@ never installed.
 - **View zoom** (1.14.0, every view since 1.14.1; View → Zoom In / Zoom Out / Actual Size, `Ctrl++` (`Ctrl+=`, numpad `Ctrl++`) / `Ctrl+-` / `Ctrl+0`, `Ctrl`+scroll wheel, or the zoom % box at the right of the status bar) — 50 % to 300 % in Full Page, Continuous and Markdown views, remembered between sessions. In the Continuous and Markdown views the text rewraps to the window at the larger size. Display only: fonts, page size, margins, saved files, PDF, EPUB and print are unchanged, and the ruler and page guides scale with the page. Choosing a zoom turns off Fit Page to Width
 - **Fit Page to Width** (View → Fit Page to Width, `Ctrl+Shift+W`, default off) — in Full Page view, zooms the page so it fills the window width and follows the window as you resize it. Only the view is scaled: lines and pages break exactly as they print, and the document is not changed
 - **Bundled iA Writer fonts** — iA Writer **Duo** (Markdown-mode default) and **Mono** are embedded in the app and appear in the font picker; see [Font credits](#font-credits)
-- **Default body face (ODT / TXT / RTF): typewriter / Courier-class monospace at 12 pt** (`Courier New` → `Courier` → `Courier Prime` → `Nimbus Mono PS` → `Liberation Mono` → `Noto Sans Mono` → `Menlo` / `Monaco` → `DejaVu Sans Mono` → `monospace`); switch/enlarge anytime via the font picker; ODT round-trip preserves face/size; print/PDF honor fonts and match Full Page density
+- **Default body face (ODT / TXT / RTF): TeX Gyre Heros at 12 pt** (1.26.0; a Helvetica clone — `TeX Gyre Heros` → `Helvetica Neue` → `Helvetica` → `Arial` → `Liberation Sans` → `Nimbus Sans` → generic `sans-serif`, so whichever is installed is used; Heros is not bundled: install it from [GUST](https://www.gust.org.pl/projects/e-foundry/tex-gyre/heros) or your TeX distribution, e.g. Debian `fonts-texgyre`, macOS MacTeX / TeX Live). New documents get it and save it by name in the ODT, so LibreOffice substitutes a sans where it is missing. **Existing documents keep their stored fonts** (before 1.26.0 the default was Courier New at 12 pt; those files, and a Courier default you saved in Format → Styles…, are untouched). Markdown mode is unchanged (iA Writer Duo). Switch/enlarge anytime via the font picker; ODT round-trip preserves face/size; print/PDF honor fonts and match Full Page density
 - **Six menus, nothing extra**: **File** (New / New Markdown Document / New Book / New Chapter / Open / Recent / Save / Keep Recovery Copies / Insert/Update Table of Contents / Export PDF / Export Book (PDF, EPUB) / Print Book / Print / Print Preview / Page Setup / Page Size, Margins & Ruler Units / Properties / Quit), **Edit** (Undo–Redo, Cut/Copy/Paste, Paste as Plain Text, Find / Replace), **Format** (B/I/U, Subscript/Superscript, Paragraph Style, Paragraph…, Increase/Decrease Indent, Align, Lists, Insert Table, Table rows/columns, Insert Image, Insert Caption, Insert Page Break, Page Numbers, Header & Footer, Clear Formatting), **Insert** (Symbol…, Table, Image, Caption, Page Break), **View** (Full Page, Fit Page to Width, Zoom In, Zoom Out, Actual Size, Ruler, Symbol Autocomplete, Math Auto-Replace, Page Guides, Typewriter Scroll, Focus Mode, Key Sounds, Spell Check, Smart Quotes, Theme, Always Show Toolbar, Markdown Preview, Library Sidebar, Choose Library Folder, Book Sidebar, Restore Cursor Position, Full Screen), **Help**
 - **Polished native Save/Open/Export dialogs** (Qt `QFileDialog`: Documents sidebar, last-dir via QSettings, live suffix from filter, OS overwrite confirm, Create Directory/New Folder via native panel, titles “Save Document” / “Open Document” / “Export PDF” / “Export Book as PDF” / “Export Book as EPUB”)
 - **Native save default: ODT**; also open/save **Markdown** (text byte-faithful; pictures in `<name>.assets/`), **TXT** and best-effort **RTF** (no proprietary `.zwriter`, no DOCX in v1). **What ODT round-trips:** text including repeated spaces, tabs and line breaks; font family/size; bold/italic/underline; Heading 1–3 (saved as `text:h` with an outline level, so they reopen as headings in zwriter and LibreOffice); paragraph alignment (left / center / right / justify as `fo:text-align`; from LibreOffice files also `start` / `end` and alignment inherited from named styles such as Title or Text Body in styles.xml); paragraph indents, spacing, line spacing and named styles (Title, Subtitle, Block Quote, Caption, Bibliography); pictures (inline or wrapped, with captions); tables of contents (zwriter's generated one, and a LibreOffice one kept as it was); bulleted/numbered/nested lists (nested levels keep their own numbering/bullet style, also from LibreOffice files); tables incl. merged cells; blank paragraphs; manual page breaks; header/footer text and document properties (meta.xml; header, footer, page size and margins are also written as an ODF master page in styles.xml, so LibreOffice shows them). After one save, further save/open cycles give the same document again (checked by `tests/odt_roundtrip_test`). **What does not:** text/highlight colours (dropped, so text follows the theme), footnotes, links, and per-table styling — a reopened table always gets zwriter's standard border/padding, so custom table borders are lost. Opening a file never marks it modified
@@ -146,7 +146,7 @@ never installed.
 - Quiet formatting toolbar (font family / size / B I U / alignment / paragraph style)
 - **Paper-white page** default theme (dark chrome); Dark room and Inverse optional
 - **Full Page view** (default on) — the document's page (US Letter for new documents, A4 for older files) at true screen DIP size on desk; continuous strip when off
-- **Courier default body font at 12 pt** (Courier-class monospace fallbacks); user-selectable
+- **TeX Gyre Heros default body font at 12 pt** (Helvetica-class sans fallbacks; Courier before 1.26.0); user-selectable
 - **Bottom status bar** with live word + character counts + **reading time**
 - **Export PDF** (export-only)
 - **Print** + page setup + print preview (lean; no Word-style advanced print UI)
@@ -248,7 +248,7 @@ Markdown and TXT are plain UTF-8 text; nothing else is written into a `.md` file
 a version header.
 
 ```cmake
-project(zwriter VERSION 1.25.1 LANGUAGES CXX)  # bump here only
+project(zwriter VERSION 1.26.0 LANGUAGES CXX)  # bump here only
 ```
 
 Semver `MAJOR.MINOR.PATCH`. GitHub Release tags: `vX.Y.Z`. Artifacts:

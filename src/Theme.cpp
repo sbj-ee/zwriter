@@ -328,8 +328,8 @@ QStatusBar QComboBox#statusZoom { font-size: 8pt; padding: 0px 4px; margin: 0px 
 )CSS");
     }
     const QString families = options.editorFontFamilies.isEmpty()
-        ? QStringLiteral("'Courier New', 'Courier', 'Courier Prime', 'Nimbus Mono PS', 'Liberation Mono', "
-                         "'Noto Sans Mono', 'Menlo', 'Monaco', 'DejaVu Sans Mono', monospace")
+        ? QStringLiteral("'TeX Gyre Heros', 'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', "
+                         "'Nimbus Sans', sans-serif")
         : options.editorFontFamilies;
 
     // The continuous view's reading column comes from PageTextEdit's viewport

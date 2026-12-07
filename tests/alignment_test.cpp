@@ -468,11 +468,7 @@ void testPrintAlignment()
 {
     const qreal dpi = 150.0;
     QTextDocument doc;
-    QFont f;
-    f.setFamilies(DocumentIo::defaultFontFamilies());
-    f.setStyleHint(QFont::TypeWriter);
-    f.setPointSize(12);
-    doc.setDefaultFont(f);
+    doc.setDefaultFont(DocumentIo::defaultDocumentFont(12));
     const QString longText = QStringLiteral(
         "Justified text runs from margin to margin on every line except the last one of the "
         "paragraph, which stays ragged like ordinary left aligned text does in any word "

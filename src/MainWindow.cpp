@@ -2080,10 +2080,11 @@ QFont MainWindow::defaultDocumentFont() const
 QFont MainWindow::markdownFont() const
 {
     // iA Writer Duo (bundled, registered in main.cpp), then Mono, then the
-    // Courier-class faces should the bundled fonts fail to load.
+    // Courier-class faces should the bundled fonts fail to load (Markdown mode
+    // is unchanged by the 1.26.0 sans default of rich-text documents).
     QFont font;
     QStringList families{QStringLiteral("iA Writer Duo S"), QStringLiteral("iA Writer Mono S")};
-    families += DocumentIo::defaultFontFamilies();
+    families += DocumentIo::monospaceFontFamilies();
     font.setFamilies(families);
     font.setPointSize(kMarkdownBodyPointSize);
     font.setStyleHint(QFont::TypeWriter);
@@ -2092,8 +2093,10 @@ QFont MainWindow::markdownFont() const
 
 QFont MainWindow::richDocumentFont() const
 {
-    // Shipping default: Courier, 12 pt (falls back through Courier-class monospace
-    // faces; user can switch via toolbar).
+    // Shipping default: TeX Gyre Heros, 12 pt (1.26.0; before that Courier). The
+    // family list falls back through Helvetica Neue, Helvetica, Arial, Liberation
+    // Sans and Nimbus Sans to the generic sans-serif; the user can switch via the
+    // toolbar.
     // 1.15.0: Body Text's face and size from Format > Styles….
     const StyleFonts::Entry body = StyleFonts::entry(m_styleFonts, QStringLiteral("Body"));
     QFont font;
@@ -2101,8 +2104,7 @@ QFont MainWindow::richDocumentFont() const
                                           DocumentIo::headingFontFamilies()));
     font.setPointSizeF(body.pointSize);
     if (body.family.isEmpty()) {
-        font.setStyleHint(QFont::TypeWriter);
-        font.setFixedPitch(true);
+        font.setStyleHint(QFont::SansSerif);
     }
     return font;
 }
@@ -3839,7 +3841,7 @@ void MainWindow::captureDemoScreenshots(const QString &dir)
         m_meta.footerCenter = QStringLiteral("{page}");
         m_meta.headerFooterSeeded = true;
         m_editor->setPlainText(
-            loremBody + QStringLiteral("\n\n— full page view — A4 · 12pt typewriter body —"));
+            loremBody + QStringLiteral("\n\n— full page view — A4 · 12pt body —"));
         m_editor->moveCursor(QTextCursor::Start);
         applyTheme();
         applyFullPageView();

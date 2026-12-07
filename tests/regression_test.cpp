@@ -5,7 +5,8 @@
 //   H3  RTF import: no font/colour/style table leaks, Unicode, bold/italic, tables
 //   L1  RTF export keeps bold/italic and the document font
 //   M1  thin collapsed table grid on screen; 0.5 pt borders and 100 % width in ODT
-//   M7  reopened ODT paragraphs/lists get no extra spacing; Courier keeps its fallbacks
+//   M7  reopened ODT paragraphs/lists get no extra spacing; Heros / Courier keep their fallbacks
+//   H1b pagination density with the proportional default font
 // Needs `unzip` and `zip` on PATH. Run: QT_QPA_PLATFORM=offscreen ctest --output-on-failure
 #include "DocumentIo.hpp"
 #include "DocumentMeta.hpp"
@@ -53,10 +54,16 @@ bool writeFile(const QString &path, const QByteArray &data)
     return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(data) == data.size();
 }
 
-QFont courier12()
+// The default body font of a new document (TeX Gyre Heros 12 pt since 1.26.0).
+QFont body12()
+{
+    return DocumentIo::defaultDocumentFont(12);
+}
+
+QFont courier12() // what every document written before 1.26.0 is set in
 {
     QFont f;
-    f.setFamilies(DocumentIo::defaultFontFamilies());
+    f.setFamilies(DocumentIo::monospaceFontFamilies());
     f.setStyleHint(QFont::TypeWriter);
     f.setPointSize(12);
     return f;
@@ -66,12 +73,15 @@ QFont courier12()
 void testPrintScale()
 {
     // Paint an A4 page at 300 dpi and measure the first line of 'H' glyphs.
-    // 12 pt text at 300 dpi (50 px/em): cap height ~30 px, 20 monospace glyphs
-    // advancing 0.6 em (30 px) each = ~600 px. The v1.0.0 bug drew it 12.5x
+    // 12 pt text at 300 dpi (50 px/em): cap height ~0.72 em = ~36 px; 20 'H'
+    // advance 0.72-0.75 em in the Helvetica-class faces (TeX Gyre Heros, Arial,
+    // Liberation Sans) = ~720-750 px ink-to-ink (the 1.26.0 default; Courier was
+    // 0.6 em = ~600 px). The face that resolves depends on the machine (CI has
+    // no Heros), so the limits cover any sans face. The v1.0.0 bug drew it 12.5x
     // smaller (~2 px tall, ~48 px wide).
     const qreal dpi = 300.0;
     QTextDocument doc;
-    doc.setDefaultFont(courier12());
+    doc.setDefaultFont(body12());
     doc.setPlainText(QStringLiteral("HHHHHHHHHHHHHHHHHHHH"));
     PrintLayout::Page page;
     page.sheetMm = QSizeF(210, 297);
@@ -112,20 +122,51 @@ void testPrintScale()
     }
     const int capH = bottom - top + 1;
     const int width = right - left + 1;
-    check(capH >= 22 && capH <= 40, "H1 12 pt glyphs are ~30 px tall at 300 dpi",
+    check(capH >= 22 && capH <= 44, "H1 12 pt glyphs are ~36 px tall at 300 dpi",
           QStringLiteral("ink height %1 px").arg(capH));
-    check(width >= 480 && width <= 720, "H1 20 glyphs are ~600 px wide at 300 dpi",
+    check(width >= 600 && width <= 820, "H1 20 glyphs are ~720-750 px wide at 300 dpi (proportional sans)",
           QStringLiteral("ink width %1 px").arg(width));
-    check(qAbs(left - 300) <= 12 && top >= 300 && top <= 360, "H1 text starts at the 1 in margins",
+    check(qAbs(left - 300) <= 12 && top >= 290 && top <= 360, "H1 text starts at the 1 in margins",
           QStringLiteral("left %1 top %2").arg(left).arg(top));
     check(overlays == 1, "H1 header/footer overlay gets the device-size sheet");
+}
+
+// H1b: pagination with the proportional default. 60 paragraphs of ~190
+// characters at 12 pt on A4 (25.4 mm margins) fill about 6-7 pages in a sans
+// face (about 8 in Courier). Full Page, print and PDF all lay out through
+// PrintLayout, so they agree by construction; this guards the page count against
+// a font change that would blow up or collapse the density.
+void testProportionalDensity()
+{
+    const qreal dpi = 150.0;
+    QString prose;
+    for (int i = 0; i < 60; ++i) {
+        prose += QStringLiteral("Paragraph %1. The keeper climbed the stair each evening and lit the lamp, "
+                                "watching the boats come in over the grey water while the gulls wheeled "
+                                "above the rocks and the tide turned slowly against the harbour wall.\n")
+                     .arg(i + 1);
+    }
+    QTextDocument doc;
+    doc.setDefaultFont(body12());
+    doc.setPlainText(prose);
+    PrintLayout::Page page;
+    page.sheetMm = QSizeF(210, 297);
+    page.marginsMm = QMarginsF(25.4, 25.4, 25.4, 25.4);
+    QImage img(qRound(210 / 25.4 * dpi), qRound(297 / 25.4 * dpi), QImage::Format_RGB32);
+    img.setDotsPerMeterX(qRound(dpi / 0.0254));
+    img.setDotsPerMeterY(qRound(dpi / 0.0254));
+    img.fill(Qt::white);
+    QPainter p(&img);
+    const int pages = PrintLayout::paintDocument(doc, &p, page, dpi, dpi, []() { return true; });
+    check(pages >= 4 && pages <= 12, "H1b 60 paragraphs of prose paginate sensibly with the default font",
+          QStringLiteral("%1 pages").arg(pages));
 }
 
 // ---- H2 / L7 / M1 / M7 ---------------------------------------------------
 void testOdtPackage(const QString &dir)
 {
     QTextDocument doc;
-    doc.setDefaultFont(courier12());
+    doc.setDefaultFont(body12());
     QTextCursor c(&doc);
     c.insertText(QStringLiteral("Intro paragraph"));
     c.insertBlock();
@@ -204,7 +245,7 @@ void testOdtPackage(const QString &dir)
     check(content.contains(QLatin1String("style:rel-width=\"100%\"")) && !content.contains(QLatin1String("style:width=\"100pt\"")),
           "M1 ODT table width is 100 % (rel-width), not 100 pt");
 
-    // M7: reopen -> no paragraph/list spacing, Courier keeps fallbacks.
+    // M7: reopen -> no paragraph/list spacing, the Heros text keeps its fallbacks.
     QTextDocument back;
     check(DocumentIo::load(&back, path, &err), "ODT reopened", err);
     bool noSpacing = true;
@@ -218,8 +259,13 @@ void testOdtPackage(const QString &dir)
     check(noSpacing, "M7 reopened paragraphs and list items have no extra spacing");
     const QTextCharFormat first = back.begin().begin().fragment().charFormat();
     const QStringList fams = first.fontFamilies().toStringList();
-    check(fams.size() > 1 && fams.contains(QLatin1String("Courier")), "M7 reopened Courier text keeps the fallback chain",
+    check(fams == DocumentIo::defaultFontFamilies(), "M7 reopened TeX Gyre Heros text keeps the fallback chain",
           fams.join(QLatin1Char(',')));
+    // The family written to the file is "TeX Gyre Heros" (so LibreOffice substitutes a sans), not a Courier.
+    check(content.contains(QLatin1String("TeX Gyre Heros")) && !content.contains(QLatin1String("Courier")),
+          "M7 saved ODT names TeX Gyre Heros, not Courier");
+    check(styles.contains(QLatin1String("fo:font-family=\"TeX Gyre Heros\"")),
+          "M7 header/footer style uses TeX Gyre Heros");
     bool tableBack = false;
     for (QTextFrame *f : back.rootFrame()->childFrames()) {
         if (auto *t = qobject_cast<QTextTable *>(f)) {
@@ -228,6 +274,51 @@ void testOdtPackage(const QString &dir)
         }
     }
     check(tableBack, "M1 reopened table gets the thin grid");
+}
+
+// An ODT written before 1.26.0 (Courier text) reopens in Courier with its
+// Courier-class fallbacks and saves back as Courier: only new documents change.
+// A face from another program (here a serif) is left exactly as stored.
+void testLegacyCourierDocument(const QString &dir)
+{
+    QTextDocument old;
+    old.setDefaultFont(courier12());
+    QTextCursor c(&old);
+    c.insertText(QStringLiteral("Typed in the old default"));
+    c.insertBlock();
+    QTextCharFormat serif;
+    serif.setFontFamilies({QStringLiteral("Liberation Serif")});
+    c.insertText(QStringLiteral("Another face"), serif);
+    const QString path = dir + QStringLiteral("/legacy.odt");
+    QString err;
+    check(DocumentIo::save(&old, path, DocumentIo::Format::Odt, &err), "LC legacy ODT saved", err);
+    const QString written = QString::fromUtf8(unzipMember(path, QStringLiteral("content.xml")));
+    check(written.contains(QLatin1String("Courier New")) && !written.contains(QLatin1String("TeX Gyre Heros")),
+          "LC a Courier document is written as Courier New");
+
+    QTextDocument back;
+    check(DocumentIo::load(&back, path, &err), "LC legacy ODT reopened", err);
+    const QStringList first = back.begin().begin().fragment().charFormat().fontFamilies().toStringList();
+    check(first == DocumentIo::monospaceFontFamilies(), "LC reopened Courier text keeps the Courier fallback chain",
+          first.join(QLatin1Char(',')));
+    const QStringList second = back.begin().next().begin().fragment().charFormat().fontFamilies().toStringList();
+    check(second.value(0) == QLatin1String("Liberation Serif") && second.size() == 1,
+          "LC another program's face is untouched", second.join(QLatin1Char(',')));
+
+    const QString again = dir + QStringLiteral("/legacy2.odt");
+    check(DocumentIo::save(&back, again, DocumentIo::Format::Odt, &err), "LC legacy ODT saved again", err);
+    const QString rewritten = QString::fromUtf8(unzipMember(again, QStringLiteral("content.xml")));
+    check(rewritten.contains(QLatin1String("Courier New")) && rewritten.contains(QLatin1String("Liberation Serif")),
+          "LC the second save still names Courier New and the other face");
+    // The text itself is what must not change face. (An unused automatic style for the
+    // loader's body font may be written too; no text uses it.)
+    QTextDocument third;
+    check(DocumentIo::load(&third, again, &err), "LC second save reopened", err);
+    const QStringList a1 = third.begin().begin().fragment().charFormat().fontFamilies().toStringList();
+    const QStringList a2 = third.begin().next().begin().fragment().charFormat().fontFamilies().toStringList();
+    check(a1 == DocumentIo::monospaceFontFamilies() && a2 == QStringList{QStringLiteral("Liberation Serif")},
+          "LC after save, reopen and save again the text keeps Courier / its own face (no Heros)",
+          a1.join(QLatin1Char(',')) + QStringLiteral(" | ") + a2.join(QLatin1Char(',')));
 }
 
 // ---- H3 / L1 -------------------------------------------------------------
@@ -299,7 +390,7 @@ void testRtf(const QString &dir)
 
     // L1: export keeps formatting and font, and reads back.
     QTextDocument src;
-    src.setDefaultFont(courier12());
+    src.setDefaultFont(body12());
     QTextCursor c(&src);
     c.insertText(QStringLiteral("plain "));
     QTextCharFormat bold;
@@ -319,9 +410,23 @@ void testRtf(const QString &dir)
         qFatal("cannot open %s", qPrintable(f.fileName()));
     }
     const QByteArray rtf = f.readAll();
-    check(rtf.contains("\\b ") && rtf.contains("\\i ") && rtf.contains("Courier New")
-              && !rtf.contains("Times New Roman"),
-          "L1 RTF export has \\b, \\i and the document font");
+    check(rtf.contains("\\b ") && rtf.contains("\\i ") && rtf.contains("TeX Gyre Heros")
+              && rtf.contains("\\fswiss") && !rtf.contains("Courier") && !rtf.contains("Times New Roman"),
+          "L1 RTF export has \\b, \\i and the document font (TeX Gyre Heros, a sans)");
+    {
+        // A document set in Courier (everything written before 1.26.0) still exports as Courier, fixed pitch.
+        QTextDocument old;
+        old.setDefaultFont(courier12());
+        QTextCursor oc(&old);
+        oc.insertText(QStringLiteral("typewriter"));
+        const QString oldPath = dir + QStringLiteral("/old.rtf");
+        check(DocumentIo::save(&old, oldPath, DocumentIo::Format::Rtf, &err), "L1 Courier RTF saved", err);
+        QFile of(oldPath);
+        const bool opened = of.open(QIODevice::ReadOnly);
+        const QByteArray oldRtf = opened ? of.readAll() : QByteArray();
+        check(oldRtf.contains("Courier New") && oldRtf.contains("\\fmodern"),
+              "L1 a Courier document still exports as Courier (fixed pitch)");
+    }
     check(rtf.contains("{\\bullet\\tab }item"), "L1 RTF export writes list bullets as \\bullet");
     QTextDocument round;
     DocumentIo::load(&round, outPath, &err);
@@ -406,7 +511,9 @@ int main(int argc, char **argv)
         return 1;
     }
     testPrintScale();
+    testProportionalDensity();
     testOdtPackage(dir.path());
+    testLegacyCourierDocument(dir.path());
     testRtf(dir.path());
     testTableGridRender();
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");

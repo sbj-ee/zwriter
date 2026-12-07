@@ -1,5 +1,6 @@
 // Style fonts (1.15.0): a font family and size per paragraph style.
 //   M  model: keys, built-in defaults, entry fallback
+//   D  default body font (1.26.0): TeX Gyre Heros chain, 12 pt, sans-serif hint
 //   J  per-document JSON: round trip, unknown keys ignored, garbage, missing keys
 //   Q  app defaults in QSettings
 //   O  ODT meta.xml: "zwriter:style-fonts" round trip; a pre-1.15 file has none
@@ -31,7 +32,9 @@ void check(bool ok, const char *what, const QString &detail = QString())
     }
 }
 
-const QStringList kBody{QStringLiteral("Courier New"), QStringLiteral("monospace")};
+// The body chain the app passes in (1.26.0): TeX Gyre Heros first. Only the
+// configured list is asserted, never the resolved face: CI runners lack Heros.
+const QStringList kBody{QStringLiteral("TeX Gyre Heros"), QStringLiteral("sans-serif")};
 const QStringList kHead{QStringLiteral("Noto Sans"), QStringLiteral("sans-serif")};
 
 QString firstFamily(const QTextCharFormat &f)
@@ -74,6 +77,39 @@ void testModel()
           "M display names come from ParagraphStyles");
 }
 
+void testDefaultBodyFont()
+{
+    const QStringList chain = DocumentIo::defaultFontFamilies();
+    check(chain == QStringList({QStringLiteral("TeX Gyre Heros"), QStringLiteral("Helvetica Neue"),
+                                QStringLiteral("Helvetica"), QStringLiteral("Arial"), QStringLiteral("Liberation Sans"),
+                                QStringLiteral("Nimbus Sans"), QStringLiteral("sans-serif")}),
+          "D default body chain: Heros, Helvetica Neue, Helvetica, Arial, Liberation Sans, Nimbus Sans, sans-serif",
+          chain.join(QLatin1Char(',')));
+    const QStringList legacy = DocumentIo::monospaceFontFamilies();
+    check(legacy.first() == QLatin1String("Courier New") && legacy.last() == QLatin1String("monospace"),
+          "D the Courier chain is kept for older documents and Markdown");
+    const QFont f = DocumentIo::defaultDocumentFont();
+    check(f.families() == chain && f.styleHint() == QFont::SansSerif && qFuzzyCompare(f.pointSizeF(), 12.0)
+              && !f.fixedPitch(),
+          "D default document font: the chain, 12 pt, sans-serif hint, not fixed pitch");
+    {
+        // A document keeps the hint along with the list.
+        QTextDocument d;
+        d.setDefaultFont(f);
+        check(d.defaultFont().families() == chain && d.defaultFont().styleHint() == QFont::SansSerif,
+              "D a QTextDocument keeps the family list and the sans-serif hint");
+    }
+    check(StyleFonts::entry(StyleFonts::builtinDefaults(), QStringLiteral("Body")).family.isEmpty(),
+          "D built-in Body family is empty (= the default chain)");
+    check(StyleFonts::families(StyleFonts::builtinDefaults(), QStringLiteral("Body"), chain, {}) == chain,
+          "D built-in Body resolves to the Heros chain");
+    // A face the user chose stays in front of the chain and is saved as such.
+    StyleFonts::Map user = StyleFonts::builtinDefaults();
+    user[QStringLiteral("Body")] = {QStringLiteral("Courier New"), 12};
+    check(StyleFonts::families(user, QStringLiteral("Body"), chain, {}).first() == QLatin1String("Courier New"),
+          "D a chosen Body face still comes first");
+}
+
 void testJson()
 {
     const StyleFonts::Map m = sample();
@@ -97,6 +133,14 @@ void testSettings(const QString &dir)
 {
     QSettings s(dir + QStringLiteral("/s.ini"), QSettings::IniFormat);
     check(StyleFonts::appDefaults(s) == StyleFonts::builtinDefaults(), "Q nothing saved: built-in");
+    // A saved default (even Courier, the pre-1.26 built-in) is the user's own and is never replaced.
+    StyleFonts::Map courier = StyleFonts::builtinDefaults();
+    courier[QStringLiteral("Body")] = {QStringLiteral("Courier New"), 12};
+    StyleFonts::saveAppDefaults(s, courier);
+    check(StyleFonts::appDefaults(s) == courier
+              && StyleFonts::entry(StyleFonts::appDefaults(s), QStringLiteral("Body")).family == QLatin1String("Courier New"),
+          "Q a user's saved Courier default is kept");
+    s.remove(QStringLiteral("styleFonts"));
     StyleFonts::saveAppDefaults(s, sample());
     s.sync();
     QSettings again(dir + QStringLiteral("/s.ini"), QSettings::IniFormat);
@@ -127,6 +171,17 @@ void testOdtMeta(const QString &dir)
     check(StyleFonts::parse(read.styleFonts, &back) && back == sample(), "O style fonts survive meta.xml",
           read.styleFonts);
     check(read.author == meta.author, "O other meta still read");
+    // An existing document keeps the Body face stored in it, Courier or not.
+    StyleFonts::Map oldMap = StyleFonts::builtinDefaults();
+    oldMap[QStringLiteral("Body")] = {QStringLiteral("Courier New"), 12};
+    meta.styleFonts = StyleFonts::serialize(oldMap);
+    check(OdtMeta::writeToOdt(path, meta, &err), "O write meta with a Courier body", err);
+    DocumentMeta oldRead;
+    OdtMeta::readFromOdt(path, &oldRead);
+    StyleFonts::Map oldBack;
+    check(StyleFonts::parse(oldRead.styleFonts, &oldBack)
+              && StyleFonts::entry(oldBack, QStringLiteral("Body")).family == QLatin1String("Courier New"),
+          "O a stored Courier body survives meta.xml untouched", oldRead.styleFonts);
 }
 
 void testFormats()
@@ -149,7 +204,7 @@ void testFormats()
               == QStringList({QStringLiteral("Futura"), QStringLiteral("Noto Sans"), QStringLiteral("sans-serif")}),
           "F heading families: chosen face, then the built-in chain");
     check(StyleFonts::families(StyleFonts::builtinDefaults(), QStringLiteral("Body"), kBody, kHead) == kBody,
-          "F built-in body families are the Courier chain");
+          "F built-in body families are the TeX Gyre Heros chain");
     check(StyleFonts::families(StyleFonts::builtinDefaults(), QStringLiteral("Caption"), kBody, kHead).isEmpty(),
           "F built-in named style sets no face");
 }
@@ -194,14 +249,14 @@ void testRestyle()
           "R hand-formatted run keeps its face and size", firstFamily(at(h)));
     doc.undo(); // one step undoes the whole restyle
     check(firstFamily(at(3)) == QLatin1String("Noto Sans") && at(3).fontPointSize() == 22
-              && firstFamily(at(plain)) == QLatin1String("Courier New") && at(plain).fontPointSize() == 12,
+              && firstFamily(at(plain)) == QLatin1String("TeX Gyre Heros") && at(plain).fontPointSize() == 12,
           "R one undo restores heading and body");
     check(doc.availableUndoSteps() == undoBefore, "R ... and leaves the earlier history",
           QString::number(doc.availableUndoSteps() - undoBefore));
     doc.redo();
     StyleFonts::restyle(&doc, sample(), StyleFonts::builtinDefaults(), kBody, kHead);
-    check(firstFamily(at(plain)) == QLatin1String("Courier New") && at(plain).fontPointSize() == 12,
-          "R back to built-in: Courier 12 again");
+    check(firstFamily(at(plain)) == QLatin1String("TeX Gyre Heros") && at(plain).fontPointSize() == 12,
+          "R back to built-in: TeX Gyre Heros 12 again");
     check(StyleFonts::restyle(&doc, sample(), sample(), kBody, kHead) == 0, "R nothing changed: nothing touched");
 }
 
@@ -223,6 +278,7 @@ int main(int argc, char **argv)
     QGuiApplication app(argc, argv);
     QTemporaryDir dir;
     testModel();
+    testDefaultBodyFont();
     testJson();
     testSettings(dir.path());
     testOdtMeta(dir.path());
