@@ -64,6 +64,12 @@ public:
     void setDarkPage(bool dark);
     // View > Show Comments (1.29.0): off hides the comment highlight and tooltip.
     void setShowComments(bool show);
+    // 1.29.1: the comment selected in the pane; its anchored range is
+    // highlighted more strongly (empty: none).
+    void setSelectedComment(const QString &name);
+    QString selectedComment() const { return m_selectedComment; }
+    // The comment highlights the editor draws (empty when Show Comments is off).
+    QList<QTextEdit::ExtraSelection> commentHighlights() const;
     bool showComments() const { return m_showComments; }
     bool darkPage() const { return m_darkPage; }
     bool isZoomed() const { return m_zoom != 1.0; }
@@ -121,6 +127,7 @@ protected:
 private:
     bool m_darkPage = false;
     bool m_showComments = true;
+    QString m_selectedComment;
     void reapplyPageSize();
     void updateInset();
     void restartCaretBlink();

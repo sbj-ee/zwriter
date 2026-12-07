@@ -10,6 +10,7 @@
 
 class QPainter;
 class QTextCursor;
+
 class QPoint;
 class QRectF;
 class QWidget;
@@ -93,5 +94,23 @@ QString odfDate(const QDateTime &when);
 // point comment. darkTheme picks a lighter veil on the dark page colours.
 QColor rangeShade(bool darkTheme);
 void paint(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme);
+// 1.29.1: the anchored ranges as extra selections (drawn by the text layout
+// behind the glyphs, never stored in the document). `selected` is the comment
+// selected in the pane: its range is stronger. Point comments are not included
+// (they keep their small painted marker).
+struct Highlight {
+    int start = 0;
+    int end = 0;
+    QString name;   // the thread's first comment
+    bool strong = false; // the comment selected in the pane
+};
+QList<Highlight> highlights(const QTextDocument *doc, const QString &selected = QString());
+// Paints a line under the anchored range of `selected` (the comment selected in
+// the pane), on top of the text, so it stays visible when clicking the comment
+// also selects its text in the page (the text selection would cover a
+// background). Painted only.
+void paintSelectedUnderline(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme,
+                            const QString &selected);
+QColor rangeShade(bool darkTheme, bool strong);
 
 } // namespace Annotations

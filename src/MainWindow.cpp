@@ -284,6 +284,8 @@ MainWindow::MainWindow(QWidget *parent)
     m_editor->setShowComments(m_showComments);
     m_comments->attachEditor(m_editor);
     connect(m_comments, &CommentsPane::rebuilt, this, [this]() { updateCommentsVisibility(); });
+    connect(m_comments, &CommentsPane::currentCommentChanged, this,
+            [this](const QString &name) { m_editor->setSelectedComment(name); });
     connect(m_outline, &OutlinePane::headingActivated, this, &MainWindow::goToOutlineHeading);
     connect(m_outline, &OutlinePane::escapePressed, this, [this]() { m_editor->setFocus(); });
     connect(m_outline, &OutlinePane::moveRequested, this, [this](int position, int delta) {

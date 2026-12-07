@@ -504,6 +504,31 @@ void PageTextEdit::setShowComments(bool show)
     }
 }
 
+void PageTextEdit::setSelectedComment(const QString &name)
+{
+    if (m_selectedComment != name) {
+        m_selectedComment = name;
+        viewport()->update();
+    }
+}
+
+QList<QTextEdit::ExtraSelection> PageTextEdit::commentHighlights() const
+{
+    if (!m_showComments) {
+        return {};
+    }
+    QList<QTextEdit::ExtraSelection> out;
+    for (const Annotations::Highlight &h : Annotations::highlights(document(), m_selectedComment)) {
+        QTextEdit::ExtraSelection es;
+        es.cursor = QTextCursor(document());
+        es.cursor.setPosition(h.start);
+        es.cursor.setPosition(h.end, QTextCursor::KeepAnchor);
+        es.format.setBackground(Annotations::rangeShade(m_darkPage, h.strong));
+        out.append(es);
+    }
+    return out;
+}
+
 void PageTextEdit::paintAnnotations(QPainter *p, const QRectF &docClip) const
 {
     if (!m_showComments) {
@@ -618,12 +643,26 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
             paintCodeShading(&p, QRectF(event->rect()).translated(offset));
             paintAnnotations(&p, QRectF(event->rect()).translated(offset));
         }
-        QTextEdit::paintEvent(event);
+        const QList<ExtraSelection> comments = commentHighlights();
+        if (comments.isEmpty()) {
+            QTextEdit::paintEvent(event);
+        } else {
+            // The comment highlights go in front of the other extra selections
+            // (Focus mode) for this paint only; they are never stored.
+            const QList<ExtraSelection> saved = extraSelections();
+            QTextEdit::setExtraSelections(comments + saved);
+            QTextEdit::paintEvent(event);
+            QTextEdit::setExtraSelections(saved);
+        }
         {
             QPainter p(viewport());
             const QPointF offset(horizontalScrollBar()->value(), verticalScrollBar()->value());
             p.translate(-offset);
             paintLeaders(&p, QRectF(event->rect()).translated(offset));
+            if (m_showComments) {
+                Annotations::paintSelectedUnderline(&p, document(), QRectF(event->rect()).translated(offset), m_darkPage,
+                                                    m_selectedComment);
+            }
         }
         paintTableResizeGuide();
         return;
@@ -643,7 +682,7 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
     if (m_caretOn && hasFocus() && (textInteractionFlags() & Qt::TextEditable)) {
         ctx.cursorPosition = textCursor().position();
     }
-    const QList<ExtraSelection> extras = extraSelections();
+    const QList<ExtraSelection> extras = commentHighlights() + extraSelections();
     for (const ExtraSelection &es : extras) {
         ctx.selections.append({es.cursor, es.format});
     }
@@ -660,6 +699,9 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
     paintAnnotations(&p, ctx.clip);
     document()->documentLayout()->draw(&p, ctx);
     paintLeaders(&p, ctx.clip);
+    if (m_showComments) {
+        Annotations::paintSelectedUnderline(&p, document(), ctx.clip, m_darkPage, m_selectedComment);
+    }
     p.end();
     paintTableResizeGuide();
 }

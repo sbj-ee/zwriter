@@ -1325,6 +1325,87 @@ QColor rangeShade(bool darkTheme)
     return darkTheme ? QColor(255, 216, 80, 70) : QColor(255, 228, 120, 130);
 }
 
+QColor rangeShade(bool darkTheme, bool strong)
+{
+    if (strong) {
+        return darkTheme ? QColor(255, 200, 40, 150) : QColor(255, 196, 40, 190);
+    }
+    return rangeShade(darkTheme);
+}
+
+QList<Highlight> highlights(const QTextDocument *doc, const QString &selected)
+{
+    QList<Highlight> out;
+    if (!doc) {
+        return out;
+    }
+    QSet<QString> seen;
+    QList<Highlight> strong;
+    for (const Data &d : all(doc)) {
+        if (d.isReply || !d.range || d.anchorStart < 0 || d.anchorEnd <= d.anchorStart || seen.contains(d.name)) {
+            continue;
+        }
+        seen.insert(d.name);
+        Highlight h;
+        h.start = d.anchorStart;
+        h.end = qMin(d.anchorEnd, doc->characterCount() - 1);
+        h.name = d.name;
+        h.strong = !selected.isEmpty() && d.name == selected;
+        (h.strong ? strong : out).append(h);
+    }
+    out += strong; // the selected range on top
+    return out;
+}
+
+void paintSelectedUnderline(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme,
+                            const QString &selected)
+{
+    if (!p || !doc || selected.isEmpty()) {
+        return;
+    }
+    QAbstractTextDocumentLayout *layout = doc->documentLayout();
+    if (!layout) {
+        return;
+    }
+    const QColor color = darkTheme ? QColor(255, 196, 60) : QColor(214, 140, 0);
+    for (const Highlight &h : highlights(doc, selected)) {
+        if (!h.strong) {
+            continue;
+        }
+        for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+            const int bs = b.position();
+            const int be = bs + b.length() - 1;
+            const int from = qMax(h.start, bs);
+            const int to = qMin(h.end, be);
+            if (from >= to) {
+                continue;
+            }
+            const QRectF br = layout->blockBoundingRect(b);
+            if (!br.intersects(docClip) || !b.layout()) {
+                continue;
+            }
+            QTextLayout *tl = b.layout();
+            for (int li = 0; li < tl->lineCount(); ++li) {
+                const QTextLine line = tl->lineAt(li);
+                const int ls = bs + line.textStart();
+                const int le = ls + line.textLength();
+                const int a = qMax(from, ls);
+                const int z = qMin(to, le);
+                if (a >= z) {
+                    continue;
+                }
+                const qreal x1 = line.cursorToX(a - bs);
+                const qreal x2 = line.cursorToX(z - bs);
+                const qreal y = br.top() + line.y() + line.ascent() + 2.0;
+                QPen pen(color, 2.0);
+                pen.setCapStyle(Qt::FlatCap);
+                p->setPen(pen);
+                p->drawLine(QPointF(br.left() + qMin(x1, x2), y), QPointF(br.left() + qMax(x1, x2), y));
+            }
+        }
+    }
+}
+
 void paint(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme)
 {
     if (!p || !doc || !present(doc)) {
@@ -1334,7 +1415,6 @@ void paint(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool da
     if (!layout) {
         return;
     }
-    const QColor shade = rangeShade(darkTheme);
     const QColor mark = darkTheme ? QColor(255, 200, 60) : QColor(220, 150, 20);
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
         const QRectF br = layout->blockBoundingRect(b);
@@ -1375,9 +1455,8 @@ void paint(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool da
                     p->setBrush(mark);
                     p->setPen(Qt::NoPen);
                     p->drawPolygon(tri);
-                } else {
-                    p->fillRect(r, shade);
                 }
+                // Ranges are highlighted by extra selections (1.29.1).
             }
         }
     }
