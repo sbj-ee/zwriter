@@ -570,11 +570,27 @@ bool writeToOdt(const QString &odtPath, const DocumentMeta &meta, QString *error
             OdfXml::Node *oldStyles = oldRoot.child(QStringLiteral("office:styles"));
             OdfXml::Node *newStyles = newRoot.child(QStringLiteral("office:styles"));
             if (oldStyles && newStyles) {
-                for (const OdfXml::Node &n : oldStyles->children) {
-                    if (n.isElement(QStringLiteral("style:style"))
-                        && n.attribute(QStringLiteral("style:name")) != QLatin1String("zwHeaderFooter")) {
-                        newStyles->children.push_back(n);
+                // Keyed by style:name so a later writeToOdt (the package already
+                // has the merged definitions) cannot append a second copy.
+                QSet<QString> names;
+                for (const OdfXml::Node &n : newStyles->children) {
+                    if (n.isElement(QStringLiteral("style:style"))) {
+                        const QString name = n.attribute(QStringLiteral("style:name"));
+                        if (!name.isEmpty()) {
+                            names.insert(name);
+                        }
                     }
+                }
+                for (const OdfXml::Node &n : oldStyles->children) {
+                    if (!n.isElement(QStringLiteral("style:style"))) {
+                        continue;
+                    }
+                    const QString name = n.attribute(QStringLiteral("style:name"));
+                    if (name.isEmpty() || name == QLatin1String("zwHeaderFooter") || names.contains(name)) {
+                        continue;
+                    }
+                    newStyles->children.push_back(n);
+                    names.insert(name);
                 }
                 stylesXml = OdfXml::serialize(newRoot);
             }

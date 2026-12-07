@@ -151,7 +151,7 @@ int main(int argc, char **argv)
         c.movePosition(QTextCursor::End);
         c.insertBlock(QTextBlockFormat(), QTextCharFormat());
         c.insertText(QStringLiteral("Build with "));
-        c.insertText(QStringLiteral("make -j4"), ParagraphStyles::codeSpanFormat(true));
+        c.insertText(QStringLiteral("make  -j4"), ParagraphStyles::codeSpanFormat(true));
         c.insertText(QStringLiteral(" & <wait>."), QTextCharFormat());
         c.insertBlock(QTextBlockFormat(), QTextCharFormat());
         c.insertText(QStringLiteral("int main() {"));
@@ -282,9 +282,12 @@ int main(int argc, char **argv)
         check(ch2.contains(QRegularExpression(QStringLiteral("<pre[^>]*><code>int main\\(\\) \\{\n\t")))
               && ch2.contains(QStringLiteral("return  a &lt; b &amp;&amp; c;\n}</code></pre>")),
               "K a Code Block is <pre><code> with its tab and spaces", ch2.mid(ch2.indexOf(QLatin1String("<pre"))));
-        check(ch2.contains(QStringLiteral("<code>make -j4</code> &amp; &lt;wait&gt;.")), "K inline code is <code>, escaped");
+        check(ch2.contains(QStringLiteral("<code>make  -j4</code> &amp; &lt;wait&gt;.")),
+              "K inline code is <code>, escaped, with its run of spaces");
         check(css.contains(QLatin1String("pre { font-family: monospace")) && css.contains(QLatin1String("white-space: pre-wrap")),
               "K the CSS keeps code monospace and its whitespace");
+        check(css.contains(QLatin1String("code { font-family: monospace; font-size: 0.95em; background: #eeeeee; white-space: pre-wrap; }")),
+              "K inline code CSS uses white-space: pre-wrap so space runs do not collapse");
         QXmlStreamReader xr(ch2);
         while (!xr.atEnd()) {
             xr.readNext();

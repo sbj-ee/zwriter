@@ -21,6 +21,7 @@
 #include <QString>
 #include <QPair>
 #include <QStringList>
+#include <optional>
 
 class QTextEdit;
 class PageTextEdit;
@@ -138,7 +139,18 @@ public:
     // book's folder (bookDir), else the last-used / Documents folder.
     QString saveStartDir(const QString &bookDir) const;
     void setCurrentPathForTest(const QString &path) { m_currentPath = path; }
+    QString currentPathForTest() const { return m_currentPath; }
+    bool isMarkdownMode() const { return m_markdownMode; }
+    QStringList recentFilesForTest() const { return m_recentFiles; }
     bool openPathForTest(const QString &path) { return openPath(path); }
+    // File > Close (1.28.0). When set, maybeSave uses this instead of the
+    // Save / Don't Save / Cancel box (one use, then cleared).
+    enum class UnsavedPrompt { Save, Discard, Cancel };
+    void setUnsavedPromptForTest(std::optional<UnsavedPrompt> choice)
+    {
+        m_unsavedPromptForTest = std::move(choice);
+    }
+    QAction *closeAction() const { return m_closeAction; }
     // The open document's sheet, orientation and margins (size 1.12.0, margins 1.25.0).
     QPageLayout documentPageLayout() const;
     // Margins in mm: left, top, right, bottom.
@@ -209,6 +221,7 @@ private slots:
     void editPastePlain();
     void clearFormatting();
     void fileNew();
+    void fileClose(); // File > Close: maybeSave(), then a blank untitled document
     void insertImageFromFile();
     void insertCaptionHere();
     void fileNewMarkdown();
@@ -563,6 +576,8 @@ private:
     QAction *m_bookAction = nullptr;
     bool m_previewWanted = false; // markdown/previewVisible; shown in Markdown mode only
 
+    QAction *m_closeAction = nullptr;
+    std::optional<UnsavedPrompt> m_unsavedPromptForTest;
     QString m_currentPath;
     DocumentIo::Format m_currentFormat = DocumentIo::Format::Odt;
     DocumentMeta m_meta;

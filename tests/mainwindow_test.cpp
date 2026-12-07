@@ -14,6 +14,9 @@
 //   K  captions, PDF export with a picture, Markdown pictures into <name>.assets/
 //   G  with Page Guides on, typed text starts on the left guide and stays
 //      inside the guides in every theme, view, window width and sidebar state
+//   CL File > Close (1.28.0): a clean document, and a dirty one with Discard /
+//      Cancel / Save via an injectable prompt; margins reset to the new-document
+//      defaults; Open Recent keeps the closed file
 //   RC crash recovery (1.24.0): copies written after typing stops and during
 //      long bursts, never to the file; a crashed window's copy is offered,
 //      restored with its name, formatting, caret and unsaved state; Markdown
@@ -51,6 +54,7 @@
 #include <QCheckBox>
 #include "PageSettingsDialog.hpp"
 #include "OutlinePane.hpp"
+#include "FindReplaceBar.hpp"
 #include "Recovery.hpp"
 #include "RecoveryDialog.hpp"
 #include "PageSetup.hpp"
@@ -5078,6 +5082,248 @@ void testRecovery(const QString &base, PromptWatcher &prompts)
     Recovery::setRootDirForTesting(base + QStringLiteral("/recovery"));
 }
 
+
+// CL: File > Close (1.28.0). The window stays open with a blank untitled
+// document. Dirty documents use the injectable Save / Don't Save / Cancel
+// prompt; Cancel and a canceled Save leave the document as it is.
+void testFileClose(const QString &dir)
+{
+    auto sameMargins = [](const QMarginsF &a, const QMarginsF &b) {
+        return qAbs(a.left() - b.left()) < 0.05 && qAbs(a.top() - b.top()) < 0.05
+            && qAbs(a.right() - b.right()) < 0.05 && qAbs(a.bottom() - b.bottom()) < 0.05;
+    };
+    auto untitledClean = [](MainWindow &w, QTextEdit *ed, const char *what) {
+        check(w.isVisible() && !w.hasUnsavedChanges() && !isDirty(w)
+                  && w.currentPathForTest().isEmpty() && !w.isMarkdownMode()
+                  && w.windowTitle().startsWith(QStringLiteral("untitled"))
+                  && ed && ed->toPlainText().trimmed().isEmpty()
+                  && !ed->document()->isModified() && ed->document()->availableUndoSteps() == 0
+                  && !w.hasRecoveryCopy(),
+              what,
+              QStringLiteral("visible=%1 title=%2 path=%3 md=%4 undo=%5")
+                  .arg(w.isVisible())
+                  .arg(w.windowTitle())
+                  .arg(w.currentPathForTest())
+                  .arg(w.isMarkdownMode())
+                  .arg(ed ? ed->document()->availableUndoSteps() : -1));
+    };
+
+    // Shortcut is the standard Close sequence (Ctrl+W, Cmd+W on Mac) and
+    // does not clash with another action (Fit Page to Width is Ctrl+Shift+W).
+    {
+        MainWindow w;
+        QAction *closeAct = w.closeAction();
+        const QKeySequence closeStd(QKeySequence::Close);
+        const QKeySequence ctrlW(Qt::CTRL | Qt::Key_W);
+        const QList<QKeySequence> closeKeys = closeAct ? closeAct->shortcuts() : QList<QKeySequence>{};
+        const bool hasClose = closeKeys.contains(closeStd) || closeKeys.contains(ctrlW)
+            || closeAct->shortcut() == closeStd || closeAct->shortcut() == ctrlW;
+        check(closeAct && hasClose && closeKeys.contains(ctrlW),
+              "CL File > Close uses QKeySequence::Close and Ctrl+W (Cmd+W on Mac)",
+              closeAct ? closeKeys.isEmpty() ? closeAct->shortcut().toString()
+                                             : QKeySequence::listToString(closeKeys)
+                       : QStringLiteral("(missing)"));
+        QString clash;
+        auto overlaps = [&](const QKeySequence &ks) {
+            if (ks.isEmpty()) {
+                return false;
+            }
+            if (ks == closeStd || ks == ctrlW || ks.matches(closeStd) == QKeySequence::ExactMatch
+                || ks.matches(ctrlW) == QKeySequence::ExactMatch) {
+                return true;
+            }
+            for (const QKeySequence &ck : closeKeys) {
+                if (ks == ck || ks.matches(ck) == QKeySequence::ExactMatch) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (QAction *a : w.findChildren<QAction *>()) {
+            if (a == closeAct) {
+                continue;
+            }
+            for (const QKeySequence &ks : a->shortcuts()) {
+                if (overlaps(ks)) {
+                    clash = a->objectName().isEmpty() ? a->text() : a->objectName();
+                }
+            }
+        }
+        check(clash.isEmpty(), "CL Close does not clash with another shortcut", clash);
+    }
+
+    const QString odt = dir + QStringLiteral("/close-doc.odt");
+    const QString md = dir + QStringLiteral("/close-note.md");
+    {
+        QTextDocument d;
+        QTextCursor c(&d);
+        QTextBlockFormat h;
+        h.setHeadingLevel(1);
+        c.insertBlock(h);
+        c.insertText(QStringLiteral("A heading"));
+        c.insertBlock(QTextBlockFormat());
+        c.insertText(QStringLiteral("Some body text."));
+        QString err;
+        check(DocumentIo::save(&d, odt, DocumentIo::Format::Odt, &err), "CL fixture ODT", err);
+    }
+    check(writeFile(md, "# Note\n\nMarkdown body.\n"), "CL fixture Markdown");
+
+    // Close a clean document: blank untitled ODT window; Open Recent keeps it.
+    {
+        PageSetup::setNewDocumentSizeId(QPageSize::Letter);
+        PageSetup::setDefaultMarginsMm(PageSetup::factoryMarginsMm());
+        MainWindow w;
+        w.show();
+        QApplication::processEvents();
+        check(w.openPathForTest(odt), "CL open a clean ODT");
+        waitMs(200);
+        QTextEdit *ed = editorOf(w);
+        QMetaObject::invokeMethod(&w, "showFind");
+        QApplication::processEvents();
+        if (auto *bar = w.findChild<FindReplaceBar *>()) {
+            bar->setFindText(QStringLiteral("heading"));
+        }
+        const QStringList recentBefore = w.recentFilesForTest();
+        check(recentBefore.contains(QFileInfo(odt).absoluteFilePath()) || recentBefore.contains(odt),
+              "CL Open Recent listed the file after open", recentBefore.join(QLatin1Char('|')));
+        QMetaObject::invokeMethod(&w, "fileClose");
+        QApplication::processEvents();
+        untitledClean(w, editorOf(w), "CL closing a clean document leaves a blank untitled window");
+        auto *bar = w.findChild<FindReplaceBar *>();
+        check(bar && !bar->isVisible() && bar->findText().isEmpty(),
+              "CL the find bar is hidden and cleared");
+        if (auto *outline = w.findChild<OutlinePane *>()) {
+            check(outline->items().isEmpty(), "CL the outline is empty after Close",
+                  QString::number(outline->items().size()));
+        }
+        const QStringList recentAfter = w.recentFilesForTest();
+        check(recentAfter.contains(QFileInfo(odt).absoluteFilePath()) || recentAfter.contains(odt),
+              "CL Open Recent still lists the closed file", recentAfter.join(QLatin1Char('|')));
+        Q_UNUSED(ed);
+    }
+
+    // Closing a Markdown document returns to the default ODT mode.
+    {
+        MainWindow w;
+        w.show();
+        QApplication::processEvents();
+        check(w.openPathForTest(md) && w.isMarkdownMode(), "CL open a Markdown file");
+        QMetaObject::invokeMethod(&w, "fileClose");
+        QApplication::processEvents();
+        untitledClean(w, editorOf(w), "CL closing Markdown returns to a blank ODT document");
+        const QStringList recent = w.recentFilesForTest();
+        check(recent.contains(QFileInfo(md).absoluteFilePath()) || recent.contains(md),
+              "CL Open Recent still lists the closed Markdown file", recent.join(QLatin1Char('|')));
+    }
+
+    // Dirty document: Cancel keeps it; Don't Save drops the edits; Save writes
+    // them, then leaves a blank untitled window. The file stays on Open Recent.
+    {
+        MainWindow w;
+        w.show();
+        QApplication::processEvents();
+        check(w.openPathForTest(odt), "CL open for dirty prompt tests");
+        waitMs(200);
+        QTextEdit *ed = editorOf(w);
+        check(ed, "CL editor");
+        if (!ed) {
+            return;
+        }
+        ed->moveCursor(QTextCursor::End);
+        ed->insertPlainText(QStringLiteral(" edited"));
+        waitMs(50);
+        check(isDirty(w) && ed->toPlainText().contains(QStringLiteral("edited")), "CL a real edit marks it dirty");
+        w.writeRecoveryCopyNow();
+        check(w.hasRecoveryCopy(), "CL a recovery copy is kept while dirty");
+
+        w.setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Cancel);
+        QMetaObject::invokeMethod(&w, "fileClose");
+        QApplication::processEvents();
+        check(w.isVisible() && isDirty(w) && w.currentPathForTest() == QFileInfo(odt).absoluteFilePath()
+                  && ed->toPlainText().contains(QStringLiteral("edited")) && w.hasRecoveryCopy(),
+              "CL Cancel leaves the dirty document open", w.windowTitle());
+
+        w.setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Discard);
+        QMetaObject::invokeMethod(&w, "fileClose");
+        QApplication::processEvents();
+        untitledClean(w, editorOf(w), "CL Don't Save closes the document and leaves a blank window");
+        {
+            QFile f(odt);
+            check(f.open(QIODevice::ReadOnly) && !f.readAll().contains("edited"),
+                  "CL Don't Save does not write the unsaved edit");
+        }
+        const QStringList recent = w.recentFilesForTest();
+        check(recent.contains(QFileInfo(odt).absoluteFilePath()) || recent.contains(odt),
+              "CL Open Recent still lists the discarded file", recent.join(QLatin1Char('|')));
+    }
+
+    {
+        MainWindow w;
+        w.show();
+        QApplication::processEvents();
+        check(w.openPathForTest(odt), "CL open for Save prompt");
+        waitMs(200);
+        QTextEdit *ed = editorOf(w);
+        ed->moveCursor(QTextCursor::End);
+        ed->insertPlainText(QStringLiteral(" saved-close"));
+        waitMs(50);
+        check(isDirty(w), "CL dirty before Save");
+        w.setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Save);
+        QMetaObject::invokeMethod(&w, "fileClose");
+        QApplication::processEvents();
+        untitledClean(w, editorOf(w), "CL Save writes the file, then leaves a blank untitled window");
+        {
+            QTextDocument back;
+            QString err;
+            check(DocumentIo::load(&back, odt, &err) && back.toPlainText().contains(QStringLiteral("saved-close")),
+                  "CL Save wrote the edit to disk", err + QLatin1Char(' ') + back.toPlainText());
+        }
+        const QStringList recent = w.recentFilesForTest();
+        check(recent.contains(QFileInfo(odt).absoluteFilePath()) || recent.contains(odt),
+              "CL Open Recent still lists the saved file", recent.join(QLatin1Char('|')));
+    }
+
+    // Custom per-document margins (and page size) go back to the new-document
+    // defaults after Close.
+    {
+        const QMarginsF custom(31.0, 17.5, 22.0, 41.0);
+        const QMarginsF defaults = PageSetup::factoryMarginsMm();
+        PageSetup::setNewDocumentSizeId(QPageSize::Letter);
+        PageSetup::setDefaultMarginsMm(defaults);
+        MainWindow w;
+        w.show();
+        QApplication::processEvents();
+        check(w.openPathForTest(odt), "CL open for margins reset");
+        waitMs(200);
+        w.setDocumentPageSizeForTest(QPageSize(QPageSize::A4));
+        w.setDocumentMarginsForTest(custom);
+        check(w.documentPageLayout().pageSize().id() == QPageSize::A4
+                  && sameMargins(w.documentMarginsMm(), custom),
+              "CL custom A4 margins applied",
+              QStringLiteral("%1 %2 %3 %4")
+                  .arg(w.documentMarginsMm().left())
+                  .arg(w.documentMarginsMm().top())
+                  .arg(w.documentMarginsMm().right())
+                  .arg(w.documentMarginsMm().bottom()));
+        // Changing page metrics marks an ODT dirty; discard the unsaved layout.
+        if (w.hasUnsavedChanges()) {
+            w.setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Discard);
+        }
+        QMetaObject::invokeMethod(&w, "fileClose");
+        QApplication::processEvents();
+        untitledClean(w, editorOf(w), "CL after a custom-margin document the window is blank");
+        check(w.documentPageLayout().pageSize().id() == QPageSize::Letter
+                  && sameMargins(w.documentMarginsMm(), defaults),
+              "CL Close restores the new-document page size and margins",
+              QStringLiteral("size=%1 margins=%2 %3 %4 %5")
+                  .arg(int(w.documentPageLayout().pageSize().id()))
+                  .arg(w.documentMarginsMm().left())
+                  .arg(w.documentMarginsMm().top())
+                  .arg(w.documentMarginsMm().right())
+                  .arg(w.documentMarginsMm().bottom()));
+    }
+}
+
 int main(int argc, char **argv)
 {
     QTemporaryDir settingsDir;
@@ -5097,6 +5343,11 @@ int main(int argc, char **argv)
     Recovery::setRootDirForTesting(dataDir.path() + QStringLiteral("/recovery"));
 
     PromptWatcher prompts;
+    if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_CLOSE")) { // quick local runs
+        testFileClose(dataDir.path());
+        std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
+        return g_failures ? 1 : 0;
+    }
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_RECOVERY")) { // quick local runs
         testRecovery(dataDir.path(), prompts);
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
@@ -5239,6 +5490,7 @@ int main(int argc, char **argv)
         testViewChangesStayClean(path, prompts);
     }
     testEditAndSave(dataDir.path(), prompts);
+    testFileClose(dataDir.path());
     testTitle();
     testOdtImageOpens(dataDir.path());
     testInsertPictures(dataDir.path());

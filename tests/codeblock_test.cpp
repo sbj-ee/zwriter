@@ -531,6 +531,42 @@ void testPrint()
           QString::number(countColor(noCode, ParagraphStyles::printCodeShade())));
 }
 
+// D: writeToOdt merges named styles by style:name, so a second write (the
+// package already holds the merged definitions) cannot duplicate them.
+void testWriteToOdtIdempotent(const QString &dir)
+{
+    DocumentMeta meta;
+    meta.ensureDefaults();
+    OdtPageStyle ps;
+    ps.sheetMm = QSizeF(215.9, 279.4);
+    ps.marginsMm = QMarginsF(31.0, 17.5, 22.0, 41.0);
+    QTextDocument plain;
+    plain.setPlainText(QStringLiteral("no code here"));
+    ParagraphStyles::apply(QTextCursor(&plain), QStringLiteral("Title"));
+    const QString path = dir + QStringLiteral("/merge-twice.odt");
+    QString err;
+    check(saveWithPage(&plain, path, ps, meta, &err), "D first save with Title and a page layout", err);
+
+    auto countName = [](const QString &xml, const char *name) {
+        return xml.count(QStringLiteral("style:name=\"%1\"").arg(QLatin1String(name)));
+    };
+    bool ok = false;
+    QString styles = QString::fromUtf8(ZipPackage::readMember(path, QStringLiteral("styles.xml"), &ok));
+    check(ok && countName(styles, "Title") == 1 && countName(styles, "zwPage") == 1,
+          "D first writeToOdt has Title and zwPage once",
+          QStringLiteral("Title=%1 zwPage=%2").arg(countName(styles, "Title")).arg(countName(styles, "zwPage")));
+
+    check(OdtMeta::writeToOdt(path, meta, &err, ps), "D second writeToOdt on the same package", err);
+    styles = QString::fromUtf8(ZipPackage::readMember(path, QStringLiteral("styles.xml"), &ok));
+    check(ok && countName(styles, "Title") == 1 && countName(styles, "zwPage") == 1
+              && countName(styles, "zwHeaderFooter") <= 1,
+          "D a second writeToOdt does not duplicate style definitions",
+          QStringLiteral("Title=%1 zwPage=%2 zwHeaderFooter=%3")
+              .arg(countName(styles, "Title"))
+              .arg(countName(styles, "zwPage"))
+              .arg(countName(styles, "zwHeaderFooter")));
+}
+
 void testFaces()
 {
     // Whatever the body face is, the code style is the monospace chain.
@@ -595,6 +631,7 @@ int main(int argc, char **argv)
     testRoundTrip(tmp.path());
     testLibreOffice(tmp.path());
     testMargins(tmp.path());
+    testWriteToOdtIdempotent(tmp.path());
     testSpanWhitespace(tmp.path());
     testStripKeepsSpaces(tmp.path());
     testSpelling();

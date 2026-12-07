@@ -3,6 +3,23 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.28.0] — 2026-12-06
+
+File → Close, plus two small follow-ups from the 1.27.0 review.
+
+- **File → Close** (`Ctrl+W`, `Cmd+W` on Mac). Puts the current document away and leaves a blank
+  untitled window, as at launch: the title bar is reset, page size and margins go back to the
+  new-document defaults, Markdown mode returns to ODT, the find bar and outline are cleared, the
+  undo stack is empty and the modified flag is off. Unsaved changes are asked about first (Save /
+  Don't Save / Cancel). Cancel, or a Save that fails or is canceled, leaves the document as it is.
+  The closed file stays on File → Open Recent. Recovery copies of the closed document are dropped.
+  File → Quit is unchanged.
+- **EPUB: inline `code` keeps runs of spaces.** The stylesheet now sets `white-space: pre-wrap` on
+  `code` as well as `pre`, so a Code span with several spaces in a row does not collapse in readers
+  that would otherwise fold them.
+- **`styles.xml` merge is keyed by `style:name`.** A second `writeToOdt` on a package that already
+  holds the merged named styles no longer appends a duplicate definition for each one.
+
 ## [1.27.0] — 2026-12-06
 
 A Code Block paragraph style and an inline Code character style (issue #51).
