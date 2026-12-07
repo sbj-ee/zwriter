@@ -4584,7 +4584,7 @@ void shotComments(const QString &dir)
         p.setPosition(58);
         ed->setTextCursor(p);
         w->insertComment(QStringLiteral("A point comment."));
-        if (qEnvironmentVariableIsSet("SHOT_SELECTED")) {
+        if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_SELECTED")) {
             w->commentsPane()->selectComment(n1);
         } else {
             QTextCursor z(ed->document());
@@ -5585,8 +5585,8 @@ int main(int argc, char **argv)
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_COMMENTS")) { // quick local runs
         testCommentsWindow(dataDir.path());
         testCommentsSave(dataDir.path());
-        if (qEnvironmentVariableIsSet("SHOT_DIR")) {
-            shotComments(qEnvironmentVariable("SHOT_DIR"));
+        if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_DIR")) {
+            shotComments(qEnvironmentVariable("ZW_COMMENTS_SHOT_DIR"));
         }
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
         return g_failures ? 1 : 0;
@@ -5773,8 +5773,8 @@ int main(int argc, char **argv)
     testSettingsPersist();
     testCommentsWindow(dataDir.path());
     testCommentsSave(dataDir.path());
-    if (qEnvironmentVariableIsSet("SHOT_DIR")) {
-        shotComments(qEnvironmentVariable("SHOT_DIR"));
+    if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_DIR")) {
+        shotComments(qEnvironmentVariable("ZW_COMMENTS_SHOT_DIR"));
     }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

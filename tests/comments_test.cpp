@@ -834,8 +834,8 @@ void testPaneTheme()
         check(box == c.inputBg && reply == c.inputBg,
               qPrintable(tag + QStringLiteral("T rendered text box and Reply field are the theme input colour")),
               box.name() + QLatin1Char(' ') + reply.name());
-        check(contrast(c.muted, c.inputBg) >= 2.5,
-              qPrintable(tag + QStringLiteral("T the placeholder colour contrasts with the field")),
+        check(contrast(c.muted, c.inputBg) >= 3.0,
+              qPrintable(tag + QStringLiteral("T the placeholder colour contrasts with the field (at least 3:1)")),
               QString::number(contrast(c.muted, c.inputBg), 'f', 2));
         // The system switches appearance: the rendered fields keep the app theme.
         QPalette foreign = QApplication::palette();
@@ -939,6 +939,46 @@ void testHighlight(const QString &dir)
         }
     }
     check(!bg, "L the document's character formats have no background");
+
+    // Markdown output too.
+    const QString md = dir + QStringLiteral("/hl.md");
+    check(DocumentIo::save(&d, md, DocumentIo::Format::Markdown, &err), "L saved Markdown", err);
+    QFile mf(md);
+    const QString mdText = mf.open(QIODevice::ReadOnly) ? QString::fromUtf8(mf.readAll()) : QString();
+    check(mdText.contains(QStringLiteral("brown fox")) && !mdText.contains(QStringLiteral("background"))
+              && !mdText.contains(QStringLiteral("<mark")) && !mdText.contains(QStringLiteral("range")),
+          "L the saved Markdown has no highlight markup and no comment", mdText);
+
+    // Focus mode and the comment highlight coexist: the combiner keeps both.
+    {
+        PageTextEdit ed;
+        ed.resize(700, 200);
+        ed.setPlainText(kText);
+        ed.show();
+        QTextCursor c(ed.document());
+        const int at = kText.indexOf(QStringLiteral("brown fox"));
+        c.setPosition(at);
+        c.setPosition(at + 9, QTextCursor::KeepAnchor);
+        Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+        QApplication::processEvents();
+        ed.viewport()->grab();
+        check(ed.extraSelections().size() == 1, "F comment highlight is an extra selection", QString::number(ed.extraSelections().size()));
+        QTextEdit::ExtraSelection focus;
+        focus.cursor = QTextCursor(ed.document());
+        focus.cursor.setPosition(0);
+        focus.cursor.setPosition(4, QTextCursor::KeepAnchor);
+        focus.format.setForeground(QColor(Qt::gray));
+        ed.setFocusSelections({focus});
+        check(ed.extraSelections().size() == 2, "F Focus mode on: both selections are set", QString::number(ed.extraSelections().size()));
+        ed.setShowComments(false);
+        check(ed.extraSelections().size() == 1 && ed.extraSelections().first().format.hasProperty(QTextFormat::ForegroundBrush),
+              "F Show Comments off: the focus selection stays", QString::number(ed.extraSelections().size()));
+        ed.setShowComments(true);
+        check(ed.extraSelections().size() == 2, "F Show Comments on again: both", QString::number(ed.extraSelections().size()));
+        ed.setFocusSelections({});
+        check(ed.extraSelections().size() == 1 && ed.extraSelections().first().format.hasProperty(QTextFormat::BackgroundBrush),
+              "F Focus mode off: the comment highlight stays", QString::number(ed.extraSelections().size()));
+    }
 }
 
 void testShortcuts()

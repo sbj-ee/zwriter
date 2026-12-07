@@ -2951,11 +2951,8 @@ void MainWindow::updateFocusHighlight()
         return;
     }
     if (!m_focusMode) {
-        if (!m_editor->extraSelections().isEmpty()) {
-            m_editor->setExtraSelections({});
-            if (m_editor->isZoomed()) {
-                m_editor->viewport()->update();
-            }
+        if (!m_editor->focusSelections().isEmpty()) {
+            m_editor->setFocusSelections({});
         }
         return;
     }
@@ -2983,10 +2980,7 @@ void MainWindow::updateFocusHighlight()
         after.cursor.setPosition(docEnd, QTextCursor::KeepAnchor);
         extras.append(after);
     }
-    m_editor->setExtraSelections(extras);
-    if (m_editor->isZoomed()) {
-        m_editor->viewport()->update(); // QTextEdit repaints unzoomed regions
-    }
+    m_editor->setFocusSelections(extras); // combined with the comment highlights
 }
 
 void MainWindow::showFind()

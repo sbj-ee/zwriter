@@ -475,7 +475,7 @@ void PageTextEdit::setDarkPage(bool dark)
 {
     if (m_darkPage != dark) {
         m_darkPage = dark;
-        viewport()->update();
+        applyExtraSelections();
     }
 }
 
@@ -500,7 +500,7 @@ void PageTextEdit::setShowComments(bool show)
 {
     if (m_showComments != show) {
         m_showComments = show;
-        viewport()->update();
+        applyExtraSelections();
     }
 }
 
@@ -508,8 +508,36 @@ void PageTextEdit::setSelectedComment(const QString &name)
 {
     if (m_selectedComment != name) {
         m_selectedComment = name;
-        viewport()->update();
+        applyExtraSelections();
     }
+}
+
+void PageTextEdit::setFocusSelections(const QList<QTextEdit::ExtraSelection> &selections)
+{
+    m_focusSelections = selections;
+    applyExtraSelections();
+}
+
+void PageTextEdit::syncCommentHighlights()
+{
+    // Recompute only when something the highlights depend on changed (comments
+    // added, moved or deleted, Show Comments, the selected comment, the theme).
+    QString sig = QStringLiteral("%1|%2|%3|%4").arg(m_showComments ? 1 : 0).arg(m_darkPage ? 1 : 0)
+                      .arg(m_selectedComment).arg(Annotations::generation(document()));
+    for (const Annotations::Highlight &h : Annotations::highlights(document(), m_selectedComment)) {
+        sig += QStringLiteral("|%1:%2-%3%4").arg(h.name).arg(h.start).arg(h.end).arg(h.strong ? QLatin1Char('!') : QLatin1Char(' '));
+    }
+    if (sig != m_highlightSignature) {
+        m_highlightSignature = sig;
+        applyExtraSelections();
+    }
+}
+
+void PageTextEdit::applyExtraSelections()
+{
+    // Comment highlights first, so Focus mode's dimming wins where they overlap.
+    QTextEdit::setExtraSelections(commentHighlights() + m_focusSelections);
+    viewport()->update();
 }
 
 QList<QTextEdit::ExtraSelection> PageTextEdit::commentHighlights() const
@@ -635,6 +663,7 @@ void PageTextEdit::paintTableResizeGuide()
 
 void PageTextEdit::paintEvent(QPaintEvent *event)
 {
+    syncCommentHighlights();
     if (!isZoomed()) {
         {
             QPainter p(viewport()); // under the text
@@ -643,17 +672,7 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
             paintCodeShading(&p, QRectF(event->rect()).translated(offset));
             paintAnnotations(&p, QRectF(event->rect()).translated(offset));
         }
-        const QList<ExtraSelection> comments = commentHighlights();
-        if (comments.isEmpty()) {
-            QTextEdit::paintEvent(event);
-        } else {
-            // The comment highlights go in front of the other extra selections
-            // (Focus mode) for this paint only; they are never stored.
-            const QList<ExtraSelection> saved = extraSelections();
-            QTextEdit::setExtraSelections(comments + saved);
-            QTextEdit::paintEvent(event);
-            QTextEdit::setExtraSelections(saved);
-        }
+        QTextEdit::paintEvent(event);
         {
             QPainter p(viewport());
             const QPointF offset(horizontalScrollBar()->value(), verticalScrollBar()->value());
@@ -682,7 +701,7 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
     if (m_caretOn && hasFocus() && (textInteractionFlags() & Qt::TextEditable)) {
         ctx.cursorPosition = textCursor().position();
     }
-    const QList<ExtraSelection> extras = commentHighlights() + extraSelections();
+    const QList<ExtraSelection> extras = extraSelections(); // focus mode + comment highlights
     for (const ExtraSelection &es : extras) {
         ctx.selections.append({es.cursor, es.format});
     }

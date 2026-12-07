@@ -343,7 +343,8 @@ void CommentsPane::changeEvent(QEvent *event)
     QWidget::changeEvent(event);
     // The system switched between light and dark: put the app theme's colours
     // back on the fields (the platform may have replaced the palette).
-    if (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::ThemeChange) {
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange
+        || event->type() == QEvent::StyleChange || event->type() == QEvent::ThemeChange) {
         // After Qt has passed the new palette on to the children.
         QTimer::singleShot(0, this, [this]() { styleInputs(); });
     }
