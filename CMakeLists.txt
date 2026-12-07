@@ -602,6 +602,9 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(annotations_test
     tests/annotations_test.cpp
     src/Annotations.cpp
+    src/BookExport.cpp
+    src/BookManifest.cpp
+    src/Captions.cpp
     src/DocumentMeta.cpp
     src/DocumentIo.cpp
     src/Images.cpp
@@ -612,7 +615,7 @@ if(ZWRITER_BUILD_TESTS)
   )
   target_include_directories(annotations_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
   target_compile_definitions(annotations_test PRIVATE ZW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-  target_link_libraries(annotations_test PRIVATE Qt6::Widgets)
+  target_link_libraries(annotations_test PRIVATE Qt6::Widgets Qt6::PrintSupport)
   add_test(NAME annotations COMMAND annotations_test)
   set_tests_properties(annotations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

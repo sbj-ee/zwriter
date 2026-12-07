@@ -6,26 +6,40 @@
 //   M  1.25.0 per-document margins and 1.27.0 named styles still survive
 //   P  text and paragraphs typed after a point comment do not join it
 //   T  Markdown and plain text skip comments
+//   X  multi-paragraph ranges, Enter inside a range, pasted anchored text
+//   B  soft line breaks and tabs before an anchor; text:c is capped
+//   U  EPUB, the joined book and the print copy carry no comment marks
+//   C  Clear Formatting keeps comments; a typed zero-width space stays text
 // Run: QT_QPA_PLATFORM=offscreen ctest -R annotations --output-on-failure
 
 #include "Annotations.hpp"
+#include "BookExport.hpp"
+#include "BookManifest.hpp"
 #include "DocumentIo.hpp"
 #include "OdfXml.hpp"
 #include "DocumentMeta.hpp"
 #include "ParagraphStyles.hpp"
+#include "PrintLayout.hpp"
 #include "ZipPackage.hpp"
 
 #include <QApplication>
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
+#include <QPageLayout>
+#include <QPageSize>
+#include <QRegularExpression>
+#include <QStandardPaths>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
 #include <QTextFragment>
 
 #include <cstdio>
+#include <memory>
 
 #ifndef ZW_SOURCE_DIR
 #define ZW_SOURCE_DIR "."
@@ -415,6 +429,324 @@ void testPlainExport(const QString &dir)
     }
 }
 
+QString anchoredText(const QTextDocument &d, const QString &name)
+{
+    QStringList parts;
+    for (QTextBlock b = d.begin(); b.isValid(); b = b.next()) {
+        QString part;
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment f = it.fragment();
+            const QTextCharFormat cf = f.charFormat();
+            if (cf.boolProperty(Annotations::PointProperty)) {
+                continue;
+            }
+            if (cf.property(Annotations::NamesProperty).toStringList().contains(name)) {
+                part += f.text();
+            }
+        }
+        parts << part;
+    }
+    while (!parts.isEmpty() && parts.first().isEmpty()) {
+        parts.removeFirst();
+    }
+    while (!parts.isEmpty() && parts.last().isEmpty()) {
+        parts.removeLast();
+    }
+    return parts.join(QLatin1Char('/'));
+}
+
+// The text between a comment's start and its end in the saved XML, paragraph
+// breaks shown as "/", markup and Qt's indentation removed.
+QString betweenText(const QString &xml, const QString &name)
+{
+    const int at = xml.indexOf(QStringLiteral("<office:annotation office:name=\"%1\"").arg(name));
+    const int close = at < 0 ? -1 : xml.indexOf(QStringLiteral("</office:annotation>"), at);
+    const int end = xml.indexOf(QStringLiteral("<office:annotation-end office:name=\"%1\"/>").arg(name));
+    if (close < 0 || end < close) {
+        return QStringLiteral("<none>");
+    }
+    QString mid = xml.mid(close + int(QStringLiteral("</office:annotation>").size()), end - close - 20);
+    mid.remove(QRegularExpression(QStringLiteral("<office:annotation .*?</office:annotation>")));
+    mid.replace(QStringLiteral("</text:p>"), QStringLiteral("/"));
+    mid.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
+    mid.remove(QRegularExpression(QStringLiteral("\\n\\s*")));
+    return mid;
+}
+
+int countOf(const QString &xml, const QString &needle)
+{
+    return xml.count(needle);
+}
+
+QString saveTo(QTextDocument *d, const QString &path, QString *err)
+{
+    return DocumentIo::save(d, path, DocumentIo::Format::Odt, err) ? xmlOf(path) : QString();
+}
+
+QString range1Ann()
+{
+    return annotation("r1", "Stephen B. Johnson", "2026-12-06T21:07:00", "A multi-paragraph comment.");
+}
+
+void testMultiParagraph(const QString &dir)
+{
+    QString err;
+    const QString endMark = QStringLiteral("<office:annotation-end office:name=\"r1\"/>");
+    for (const bool emptyMiddle : {false, true}) {
+        const QString tag = emptyMiddle ? QStringLiteral("X empty paragraph in the middle: ") : QStringLiteral("X ");
+        const QString body = QStringLiteral("<text:p>AAA %1BBB</text:p>%2<text:p>CCC</text:p><text:p>DDD%3 EEE</text:p>")
+                                 .arg(range1Ann(), emptyMiddle ? QStringLiteral("<text:p/>") : QString(), endMark);
+        const QString src = dir + QStringLiteral("/multi.odt");
+        check(writeOdt(src, body, &err), qPrintable(tag + QStringLiteral("fixture")), err);
+        QTextDocument d;
+        check(DocumentIo::load(&d, src, &err), qPrintable(tag + QStringLiteral("loaded")), err);
+        const QString want = emptyMiddle ? QStringLiteral("BBB///CCC/DDD") : QStringLiteral("BBB/CCC/DDD");
+        QString got = anchoredText(d, QStringLiteral("r1"));
+        check(got.replace(QStringLiteral("//"), QStringLiteral("/")).replace(QStringLiteral("//"), QStringLiteral("/"))
+                  == QStringLiteral("BBB/CCC/DDD"),
+              qPrintable(tag + QStringLiteral("the comment spans BBB through DDD")), got);
+        const QString out = dir + QStringLiteral("/multi-out.odt");
+        const QString xml = saveTo(&d, out, &err);
+        check(wellFormed(xml, &err), qPrintable(tag + QStringLiteral("saved well-formed")), err);
+        check(annotationStarts(xml) == 1 && annotationEnds(xml) == 1,
+              qPrintable(tag + QStringLiteral("exactly one start and one end")),
+              QStringLiteral("starts=%1 ends=%2").arg(annotationStarts(xml)).arg(annotationEnds(xml)));
+        QString mid = betweenText(xml, QStringLiteral("r1"));
+        mid.replace(QStringLiteral("//"), QStringLiteral("/"));
+        check(mid == QStringLiteral("BBB/CCC/DDD"), qPrintable(tag + QStringLiteral("start before BBB, end after DDD")), mid);
+        QTextDocument again;
+        check(DocumentIo::load(&again, out, &err), qPrintable(tag + QStringLiteral("reopened")), err);
+        QString back = anchoredText(again, QStringLiteral("r1"));
+        back.replace(QStringLiteral("//"), QStringLiteral("/"));
+        check(Annotations::all(&again).size() == 1 && back == QStringLiteral("BBB/CCC/DDD"),
+              qPrintable(tag + QStringLiteral("reload gives one comment over the full range")), back);
+    }
+}
+
+void testEnterAndPaste(const QString &dir)
+{
+    QString err;
+    const QString src = dir + QStringLiteral("/ep-in.odt");
+    check(writeOdt(src, kBody, &err), "X fixture", err);
+
+    {   // Enter inside a commented word
+        QTextDocument d;
+        check(DocumentIo::load(&d, src, &err), "X Enter: loaded", err);
+        const int at = visibleText(d).indexOf(QStringLiteral("brown"));
+        QTextCursor c(&d);
+        c.setPosition(at + 3);
+        c.insertBlock();
+        const QString xml = saveTo(&d, dir + QStringLiteral("/enter.odt"), &err);
+        check(wellFormed(xml, &err), "X Enter: saved well-formed", err);
+        check(annotationStarts(xml) == 2 && annotationEnds(xml) == 1,
+              "X Enter inside a commented word: still one range (one start, one end) and one point",
+              QStringLiteral("starts=%1 ends=%2").arg(annotationStarts(xml)).arg(annotationEnds(xml)));
+        check(betweenText(xml, QStringLiteral("__Annotation__range1")) == QStringLiteral("bro/wn fox"),
+              "X Enter: the range runs 'bro' / 'wn fox'", betweenText(xml, QStringLiteral("__Annotation__range1")));
+        QTextDocument again;
+        check(DocumentIo::load(&again, dir + QStringLiteral("/enter.odt"), &err), "X Enter: reopened", err);
+        check(Annotations::all(&again).size() == 2
+                  && anchoredText(again, QStringLiteral("__Annotation__range1")) == QStringLiteral("bro/wn fox"),
+              "X Enter: reload gives the same two comments", anchoredText(again, QStringLiteral("__Annotation__range1")));
+    }
+    for (const bool atStart : {false, true}) {   // paste of anchored text
+        QTextDocument d;
+        check(DocumentIo::load(&d, src, &err), "X paste: loaded", err);
+        const int at = visibleText(d).indexOf(QStringLiteral("brown fox"));
+        QTextCursor sel(&d);
+        sel.setPosition(at);
+        sel.setPosition(at + 9, QTextCursor::KeepAnchor);
+        const QTextDocumentFragment frag = sel.selection();
+        QTextCursor c(&d);
+        if (atStart) {
+            c.setPosition(0);
+        } else {
+            c.movePosition(QTextCursor::End);
+        }
+        c.insertFragment(frag);
+        const QString tag = atStart ? QStringLiteral("X paste before: ") : QStringLiteral("X paste after: ");
+        const QString xml = saveTo(&d, dir + QStringLiteral("/paste.odt"), &err);
+        check(wellFormed(xml, &err), qPrintable(tag + QStringLiteral("saved well-formed")), err);
+        check(countOf(xml, QStringLiteral("office:name=\"__Annotation__range1\"")) == 2
+                  && annotationStarts(xml) == 2 && annotationEnds(xml) == 1,
+              qPrintable(tag + QStringLiteral("office:name stays unique (one start, one end)")),
+              QStringLiteral("names=%1 starts=%2 ends=%3")
+                  .arg(countOf(xml, QStringLiteral("office:name=\"__Annotation__range1\"")))
+                  .arg(annotationStarts(xml))
+                  .arg(annotationEnds(xml)));
+        check(betweenText(xml, QStringLiteral("__Annotation__range1")) == QStringLiteral("brown fox"),
+              qPrintable(tag + QStringLiteral("the comment covers one 'brown fox' only (the first in the document)")),
+              betweenText(xml, QStringLiteral("__Annotation__range1")));
+        QTextDocument again;
+        check(DocumentIo::load(&again, dir + QStringLiteral("/paste.odt"), &err), qPrintable(tag + QStringLiteral("reopened")), err);
+        check(Annotations::all(&again).size() == 2, qPrintable(tag + QStringLiteral("reload: two comments")),
+              QString::number(Annotations::all(&again).size()));
+    }
+}
+
+QString sofficePath()
+{
+    return QStandardPaths::findExecutable(QStringLiteral("soffice"), {QStringLiteral("/usr/bin"), QStringLiteral("/usr/local/bin"),
+                                                                     QStringLiteral("/opt/libreoffice/program")});
+}
+
+void testBreaksAndCaps(const QString &dir)
+{
+    QString err;
+    const QString lb = QStringLiteral("<text:p>alpha<text:line-break/>beta gamma %1delta<office:annotation-end office:name=\"r1\"/> eps</text:p>")
+                           .arg(range1Ann());
+    const QString src = dir + QStringLiteral("/lb.odt");
+    check(writeOdt(src, lb, &err), "B fixture", err);
+    QTextDocument d;
+    check(DocumentIo::load(&d, src, &err), "B loaded", err);
+    check(visibleText(d) == QStringLiteral("alpha\nbeta gamma delta eps"), "B soft break is one character", visibleText(d));
+    check(anchoredText(d, QStringLiteral("r1")) == QStringLiteral("delta"), "B load: the comment is on 'delta'",
+          anchoredText(d, QStringLiteral("r1")));
+    const QString out = dir + QStringLiteral("/lb-out.odt");
+    const QString xml = saveTo(&d, out, &err);
+    check(xml.contains(QStringLiteral("<text:line-break/>")), "B saved with a text:line-break");
+    check(betweenText(xml, QStringLiteral("r1")) == QStringLiteral("delta"),
+          "B save: the comment is on 'delta' after a soft break (not ' delt')", betweenText(xml, QStringLiteral("r1")));
+    QTextDocument again;
+    check(DocumentIo::load(&again, out, &err), "B reopened", err);
+    check(anchoredText(again, QStringLiteral("r1")) == QStringLiteral("delta"), "B reload: still 'delta'",
+          anchoredText(again, QStringLiteral("r1")));
+
+    const QString soffice = sofficePath();
+    if (soffice.isEmpty()) {
+        std::printf("SKIP  B LibreOffice is not installed; the saved XML was checked directly\n");
+    } else {
+        QProcess lo;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.remove(QStringLiteral("LD_LIBRARY_PATH"));
+        lo.setProcessEnvironment(env);
+        lo.setWorkingDirectory(dir);
+        lo.start(soffice, {QStringLiteral("--headless"), QStringLiteral("-env:UserInstallation=file://") + dir + QStringLiteral("/lo-profile"),
+                           QStringLiteral("--convert-to"), QStringLiteral("fodt"), QStringLiteral("--outdir"), dir + QStringLiteral("/lo"), out});
+        const bool finished = lo.waitForFinished(120000);
+        QFile f(dir + QStringLiteral("/lo/lb-out.fodt"));
+        const QString fodt = f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        if (!finished || fodt.isEmpty()) {
+            std::printf("SKIP  B LibreOffice did not convert the file (%s)\n", finished ? "no output" : "timeout");
+        } else {
+            QString mid;
+            const QRegularExpression re(QStringLiteral("</office:annotation>(.*?)<office:annotation-end"),
+                                        QRegularExpression::DotMatchesEverythingOption);
+            const QRegularExpressionMatch m = re.match(fodt);
+            if (m.hasMatch()) {
+                mid = m.captured(1);
+                mid.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
+            }
+            check(mid == QStringLiteral("delta"), "B LibreOffice reads the comment on 'delta'", mid);
+        }
+    }
+
+    // A tab / soft break typed before the range moves the anchor, not the comment.
+    for (const QString &ins : {QString(QChar(QChar::LineSeparator)), QStringLiteral("\t"), QStringLiteral("a\tb\u2028")}) {
+        QTextDocument e;
+        check(DocumentIo::load(&e, dir + QStringLiteral("/ep-in.odt"), &err), "B edit: loaded", err);
+        QTextCursor c(&e);
+        c.setPosition(0);
+        c.insertText(ins);
+        const QString exml = saveTo(&e, dir + QStringLiteral("/lb-edit.odt"), &err);
+        check(betweenText(exml, QStringLiteral("__Annotation__range1")) == QStringLiteral("brown fox"),
+              "B text/tab/soft break typed before the range keeps the anchor on 'brown fox'",
+              betweenText(exml, QStringLiteral("__Annotation__range1")));
+    }
+
+    // text:c far beyond anything real is capped as the importer caps it.
+    const QString big = QStringLiteral("<text:p>x<text:s text:c=\"2147483647\"/>%1Z<office:annotation-end office:name=\"r1\"/> y</text:p>")
+                            .arg(range1Ann());
+    check(writeOdt(dir + QStringLiteral("/big.odt"), big, &err), "B big text:c fixture", err);
+    QTextDocument bd;
+    check(DocumentIo::load(&bd, dir + QStringLiteral("/big.odt"), &err), "B big text:c loaded", err);
+    check(anchoredText(bd, QStringLiteral("r1")) == QStringLiteral("Z"), "B load: a huge text:c does not overflow the anchor",
+          anchoredText(bd, QStringLiteral("r1")));
+    const QString bxml = saveTo(&bd, dir + QStringLiteral("/big-out.odt"), &err);
+    check(betweenText(bxml, QStringLiteral("r1")) == QStringLiteral("Z"), "B save: ... nor does it on save",
+          betweenText(bxml, QStringLiteral("r1")));
+}
+
+void testExportsAndClear(const QString &dir)
+{
+    QString err;
+    const QChar zw(0x200B);
+    // Clear Formatting keeps the comments (the range and the point mark).
+    {
+        QTextDocument d;
+        check(DocumentIo::load(&d, dir + QStringLiteral("/ep-in.odt"), &err), "C loaded", err);
+        QTextCursor all(&d);
+        all.select(QTextCursor::Document);
+        QTextCharFormat plain;
+        plain.setFontItalic(false);
+        plain.setFontWeight(QFont::Normal);
+        Annotations::setCharFormatKeepingComments(&all, plain);
+        check(Annotations::all(&d).size() == 2 && anchoredText(d, QStringLiteral("__Annotation__range1")) == QStringLiteral("brown fox"),
+              "C Clear Formatting leaves both comments on their text");
+        const QString xml = saveTo(&d, dir + QStringLiteral("/clear.odt"), &err);
+        check(annotationStarts(xml) == 2 && annotationEnds(xml) == 1 && !xml.contains(zw),
+              "C ... and nothing stray (no zero-width space) is saved",
+              QStringLiteral("starts=%1 ends=%2").arg(annotationStarts(xml)).arg(annotationEnds(xml)));
+    }
+    // A zero-width space the user typed is text; only the comment mark goes.
+    {
+        QTextDocument d;
+        check(DocumentIo::load(&d, dir + QStringLiteral("/ep-in.odt"), &err), "C zwsp loaded", err);
+        const int at = visibleText(d).indexOf(QStringLiteral("lazy"));
+        QTextCursor c(&d);
+        c.setPosition(at + 2);
+        c.insertText(QString(zw), QTextCharFormat());
+        const QString xml = saveTo(&d, dir + QStringLiteral("/zw.odt"), &err);
+        check(xml.count(zw) == 1 && annotationStarts(xml) == 2, "C a typed zero-width space is saved; the comment mark is not",
+              QString::number(xml.count(zw)));
+        QTextDocument again;
+        check(DocumentIo::load(&again, dir + QStringLiteral("/zw.odt"), &err), "C zwsp reopened", err);
+        check(visibleText(again).count(zw) == 1 && Annotations::all(&again).size() == 2,
+              "C ... and it is still there after reopening (the comment mark is added back)", QString::number(visibleText(again).count(zw)));
+    }
+    // Print copy, the joined book and EPUB carry no comment marks.
+    {
+        QTextDocument d;
+        check(DocumentIo::load(&d, dir + QStringLiteral("/ep-in.odt"), &err), "U loaded", err);
+        const int at = visibleText(d).indexOf(QStringLiteral("lazy"));
+        QTextCursor c(&d);
+        c.setPosition(at + 2);
+        c.insertText(QString(zw), QTextCharFormat()); // the user's own, kept
+        check(d.toPlainText().count(zw) == 2, "U the document has a comment mark and a typed zero-width space",
+              QString::number(d.toPlainText().count(zw)));
+        std::unique_ptr<QTextDocument> pc(PrintLayout::copyForPrint(d));
+        check(pc->toPlainText().count(zw) == 1 && !pc->toPlainText().contains(QStringLiteral("comment")),
+              "U print copy: the comment mark is gone, the typed zero-width space stays",
+              QString::number(pc->toPlainText().count(zw)));
+        check(d.toPlainText().count(zw) == 2, "U ... and the editor's document is untouched");
+    }
+    {
+        const QString bdir = dir + QStringLiteral("/book");
+        QDir().mkpath(bdir);
+        QString e2;
+        check(writeOdt(bdir + QStringLiteral("/01 Comments.odt"), kBody, &e2), "U book chapter written", e2);
+        BookManifest book = BookManifest::fromFolder(bdir);
+        book.setTitle(QStringLiteral("Comments"));
+        check(book.count() == 1, "U one chapter");
+        const QPageLayout layout(QPageSize(QPageSize::A5), QPageLayout::Portrait, QMarginsF(15, 15, 15, 20), QPageLayout::Millimeter);
+        PrintLayout::Page page;
+        page.sheetMm = PrintLayout::sheetSizeMm(layout);
+        page.marginsMm = layout.margins(QPageLayout::Millimeter);
+        BookExport::Options opt;
+        BookExport::Result r = BookExport::build(book, opt, page, QFont(QStringLiteral("Sans Serif"), 12));
+        const QString joined = r.doc ? r.doc->toPlainText() : QString();
+        check(r.chapters == 1 && joined.contains(QStringLiteral("brown fox")) && !joined.contains(zw)
+                  && !joined.contains(QStringLiteral("range comment")),
+              "U joined book (print/PDF): no comment text and no comment mark", QString::number(joined.count(zw)));
+        const QString epub = dir + QStringLiteral("/comments.epub");
+        check(BookExport::writeEpub(book, opt, epub, &e2), "U EPUB written", e2);
+        const QString ch = member(epub, QStringLiteral("OEBPS/ch01.xhtml"));
+        check(ch.contains(QStringLiteral("brown fox")) && !ch.contains(zw) && !ch.contains(QStringLiteral("range comment"))
+                  && !ch.contains(QStringLiteral("Stephen B. Johnson")),
+              "U EPUB chapter: comments skipped and no zero-width mark", QString::number(ch.count(zw)));
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -427,6 +759,10 @@ int main(int argc, char **argv)
     testMarginsAndStyles(tmp.path());
     testAfterPoint(tmp.path());
     testPlainExport(tmp.path());
+    testMultiParagraph(tmp.path());
+    testEnterAndPaste(tmp.path());
+    testBreaksAndCaps(tmp.path());
+    testExportsAndClear(tmp.path());
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures,
                 g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

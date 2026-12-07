@@ -1,12 +1,12 @@
 #pragma once
 
+#include "AnnotationMarks.hpp"
+
 #include <QString>
 #include <QStringList>
 #include <QList>
 #include <QColor>
 
-class QTextDocument;
-class QTextCharFormat;
 class QPainter;
 class QPoint;
 class QRectF;
@@ -22,15 +22,6 @@ struct Node;
 // comment itself is not stored as a background colour, so print, PDF and
 // EPUB never show it. Markdown and plain text skip the marker characters.
 namespace Annotations {
-
-// QTextCharFormat properties on the anchored text (UserProperty range).
-constexpr int NamesProperty = 0x100000 + 0x5D01;  // QStringList of names covering this character
-constexpr int StartProperty = 0x100000 + 0x5D02;  // QStringList of names that start here
-constexpr int EndProperty = 0x100000 + 0x5D03;    // QStringList of names that end here
-constexpr int PointProperty = 0x100000 + 0x5D04;  // bool: this character is a point-comment mark
-
-// Zero-width space used as the anchor of a point comment (no range).
-constexpr char16_t kPointMark = 0x200B;
 
 struct Data {
     QString name;
@@ -56,16 +47,17 @@ QList<Data> at(const QTextDocument *doc, int position);
 QString tooltipText(const QList<Data> &anns);
 
 bool isPointMark(const QTextCharFormat &format, QChar ch);
-// Drop point-comment marks from text being written as Markdown or plain text.
-QString stripMarks(const QString &text);
-// Same, walking the document so only annotation marks (not every zero-width
-// space) are removed.
+// Document text with comment marks (only the property-carrying zero-width
+// spaces) removed.
 QString plainTextWithoutComments(const QTextDocument *doc);
 // Document positions of the point marks.
 QList<int> markPositions(const QTextDocument *doc);
 // Remove the marks from a toRawText() string of `doc`, or from a clone of it.
 void removeMarks(const QTextDocument *doc, QString *rawText);
 void removeMarksFromClone(const QTextDocument *original, QTextDocument *clone);
+// Format → Clear Formatting: set `plain` on the selection but keep each
+// character's comment anchor properties.
+void setCharFormatKeepingComments(QTextCursor *cursor, const QTextCharFormat &plain);
 
 // Painted only (not stored): a light highlight on a range, a small mark at a
 // point comment. darkTheme picks a lighter veil on the dark page colours.

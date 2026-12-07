@@ -1,4 +1,5 @@
 #include "MainWindow.hpp"
+#include "Annotations.hpp"
 #include "TableColumns.hpp"
 #include "ParagraphDialog.hpp"
 #include "ParagraphStyles.hpp"
@@ -3142,7 +3143,8 @@ void MainWindow::clearFormatting()
     plain.setFontStrikeOut(false);
     QTextCursor cursor = m_editor->textCursor();
     if (cursor.hasSelection()) {
-        cursor.setCharFormat(plain);
+        // Comment anchors are not formatting: they stay on the text.
+        Annotations::setCharFormatKeepingComments(&cursor, plain);
         m_editor->setTextCursor(cursor);
     } else {
         m_editor->setCurrentCharFormat(plain);

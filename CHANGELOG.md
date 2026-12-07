@@ -17,7 +17,14 @@ Keep comments in an ODT through open and save (a data-loss fix).
   comments. There is no comment pane or a way to add a comment in zwriter yet (1.29.0).
 - **Editing is safe.** Typing next to a comment leaves it in place. If you delete the text a
   comment is attached to, the comment is dropped rather than written as an orphan
-  `office:annotation-end`.
+  `office:annotation-end`. A comment that spans several paragraphs is written once (one start in
+  the first paragraph, one end in the last), including after Enter inside the commented text or a
+  paste of it; `office:name` stays unique, and if anchored text is pasted elsewhere the first
+  occurrence in the document keeps the comment. Anchors after a soft line break (Shift+Enter) or a
+  tab stay on the right words. Format → Clear Formatting leaves comments alone.
+- **No stray marks.** The zero-width mark a point comment sits on is not saved as text, and it is
+  left out of EPUB, print, PDF and the joined book. A zero-width space you typed yourself is text
+  and is kept.
 
 ## [1.28.0] — 2026-12-06
 

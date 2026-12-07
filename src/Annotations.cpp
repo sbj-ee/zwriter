@@ -194,8 +194,25 @@ struct Pending {
     int startPos = -1;
 };
 
-void walkInline(const OdfXml::Node &n, QTextDocument *doc, const QTextBlock &block, int *offset,
-                QHash<QString, Pending> *open, int *generated)
+// Characters a text:s run stands for: capped as the importer caps it.
+int spaceCount(const OdfXml::Node &n)
+{
+    int c = n.attribute(QStringLiteral("text:c")).toInt();
+    if (c < 1) {
+        c = 1;
+    }
+    return qMin(c, 10000);
+}
+
+// Qt's ODF writer puts a text:tab in front of every text:line-break; the
+// importer drops that tab, so the pair is one character (the line break).
+bool isQtTabBeforeBreak(const OdfXml::Node &n, const OdfXml::Node *next)
+{
+    return n.isElement(QStringLiteral("text:tab")) && next && next->isElement(QStringLiteral("text:line-break"));
+}
+
+void walkInline(const OdfXml::Node &n, const OdfXml::Node *next, QTextDocument *doc, const QTextBlock &block,
+                int *offset, QHash<QString, Pending> *open, int *generated)
 {
     if (n.kind == OdfXml::Node::Text) {
         *offset += n.text.size();
@@ -231,12 +248,11 @@ void walkInline(const OdfXml::Node &n, QTextDocument *doc, const QTextBlock &blo
         return;
     }
     if (n.isElement(QStringLiteral("text:s"))) {
-        int c = n.attribute(QStringLiteral("text:c")).toInt();
-        if (c < 1) {
-            c = 1;
-        }
-        *offset += c;
+        *offset += spaceCount(n);
         return;
+    }
+    if (isQtTabBeforeBreak(n, next)) {
+        return; // the importer drops this tab
     }
     if (n.isElement(QStringLiteral("text:tab")) || n.isElement(QStringLiteral("text:line-break"))
         || n.isElement(QStringLiteral("draw:frame")) || n.isElement(QStringLiteral("draw:image"))) {
@@ -249,66 +265,10 @@ void walkInline(const OdfXml::Node &n, QTextDocument *doc, const QTextBlock &blo
         || n.isElement(QStringLiteral("text:reference-mark-end"))) {
         return;
     }
-    for (const OdfXml::Node &c : n.children) {
-        walkInline(c, doc, block, offset, open, generated);
+    for (size_t i = 0; i < n.children.size(); ++i) {
+        walkInline(n.children[i], i + 1 < n.children.size() ? &n.children[i + 1] : nullptr, doc, block, offset, open,
+                   generated);
     }
-}
-
-struct Surviving {
-    QString name;
-    QString xml;
-    int start = -1; // in-block cursor (0 = before first character)
-    int end = -1;   // exclusive
-    bool point = false;
-};
-
-QList<Surviving> survivingIn(const QTextBlock &block, const QVariantMap &xmls)
-{
-    QHash<QString, Surviving> found;
-    const int base = block.position();
-    for (auto it = block.begin(); !it.atEnd(); ++it) {
-        const QTextFragment frag = it.fragment();
-        const QTextCharFormat f = frag.charFormat();
-        const QStringList covering = namesOf(f, NamesProperty);
-        if (covering.isEmpty() && !f.hasProperty(PointProperty)) {
-            continue;
-        }
-        for (int i = 0; i < frag.length(); ++i) {
-            const int pos = frag.position() + i - base;
-            const QChar ch = frag.text().at(i);
-            const bool point = isPointMark(f, ch);
-            if (f.boolProperty(PointProperty) && !point) {
-                continue; // typed after a point comment: inherited, not anchored
-            }
-            for (const QString &name : covering) {
-                Surviving &s = found[name];
-                s.name = name;
-                s.xml = xmls.value(name).toString();
-                if (s.start < 0) {
-                    s.start = pos;
-                }
-                s.end = pos + 1;
-                s.point = s.point || point;
-            }
-        }
-    }
-    return found.values();
-}
-
-int xmlAdvance(const OdfXml::Node &n)
-{
-    if (n.kind == OdfXml::Node::Text) {
-        return (n.text.contains(QLatin1Char('\n')) && n.text.trimmed().isEmpty()) ? 0 : n.text.size();
-    }
-    if (n.isElement(QStringLiteral("text:s"))) {
-        int c = n.attribute(QStringLiteral("text:c")).toInt();
-        return c < 1 ? 1 : c;
-    }
-    if (n.isElement(QStringLiteral("text:tab")) || n.isElement(QStringLiteral("text:line-break"))
-        || n.isElement(QStringLiteral("draw:frame")) || n.isElement(QStringLiteral("draw:image"))) {
-        return 1;
-    }
-    return 0;
 }
 
 // One comment boundary to write: where (document offset in the block), and
@@ -321,24 +281,155 @@ struct Event {
     bool done = false;
 };
 
-QList<Event> eventsFor(const QList<Surviving> &anns)
+// What to write, block by block, for the whole document. A comment gets its
+// start exactly once, in the first block that carries it, and its end exactly
+// once, in the last block of that first contiguous run. Text that carries the
+// name somewhere else (a paste of anchored text) is not a second comment:
+// office:name stays unique, and the first occurrence in the document wins.
+struct Plan {
+    QHash<int, QList<Event>> events; // by block index
+    QHash<int, QSet<int>> marks;     // in-block offsets of point-comment marks
+};
+
+struct RunState {
+    bool started = false;
+    bool open = false;   // the run reached the end of the last block it was seen in
+    bool closed = false;
+    int lastBlock = -1;
+    int lastEnd = 0;
+};
+
+Plan planFor(const QTextDocument *doc, const QVariantMap &xmls)
 {
-    QList<Event> ev;
-    for (const Surviving &s : anns) {
-        Event st;
-        st.pos = s.start;
-        st.name = s.name;
-        st.xml = s.xml;
-        ev.append(st);
-        if (!s.point) {
-            Event en;
-            en.pos = s.end;
-            en.isEnd = true;
-            en.name = s.name;
-            ev.append(en);
+    Plan plan;
+    QHash<QString, RunState> state;
+    auto addStart = [&](int bi, int pos, const QString &name) {
+        Event e;
+        e.pos = pos;
+        e.name = name;
+        e.xml = xmls.value(name).toString();
+        plan.events[bi].append(e);
+    };
+    auto addEnd = [&](int bi, int pos, const QString &name) {
+        Event e;
+        e.pos = pos;
+        e.isEnd = true;
+        e.name = name;
+        plan.events[bi].append(e);
+    };
+    int bi = 0;
+    for (QTextBlock block = doc->begin(); block.isValid(); block = block.next(), ++bi) {
+        const int len = block.length() - 1;
+        const int base = block.position();
+        QStringList seen;
+        QHash<QString, QList<QPair<int, int>>> segs;
+        QHash<QString, int> markAt;
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            const QTextCharFormat f = frag.charFormat();
+            const QStringList covering = namesOf(f, NamesProperty);
+            if (covering.isEmpty() && !f.hasProperty(PointProperty)) {
+                continue;
+            }
+            for (int i = 0; i < frag.length(); ++i) {
+                const int pos = frag.position() + i - base;
+                const bool mark = isPointMark(f, frag.text().at(i));
+                if (mark) {
+                    plan.marks[bi].insert(pos);
+                }
+                if (f.boolProperty(PointProperty) && !mark) {
+                    continue; // typed after a point comment: inherited, not anchored
+                }
+                for (const QString &name : covering) {
+                    if (!seen.contains(name)) {
+                        seen.append(name);
+                    }
+                    if (mark) {
+                        if (!markAt.contains(name)) {
+                            markAt.insert(name, pos);
+                        }
+                        continue;
+                    }
+                    QList<QPair<int, int>> &list = segs[name];
+                    if (!list.isEmpty() && list.last().second == pos) {
+                        list.last().second = pos + 1;
+                    } else {
+                        list.append({pos, pos + 1});
+                    }
+                }
+            }
+        }
+        // A run that was open and does not continue here ends where it stopped
+        // (an empty paragraph in between does not break a run).
+        for (auto it = state.begin(); it != state.end(); ++it) {
+            if (it->open && !segs.contains(it.key()) && len > 0) {
+                addEnd(it->lastBlock, it->lastEnd, it.key());
+                it->open = false;
+                it->closed = true;
+            }
+        }
+        for (const QString &name : seen) {
+            RunState &s = state[name];
+            if (s.closed || xmls.value(name).toString().isEmpty()) {
+                continue;
+            }
+            if (markAt.contains(name)) { // a point comment: one mark, no end
+                if (!s.started) {
+                    s.started = true;
+                    s.closed = true;
+                    addStart(bi, markAt.value(name), name);
+                }
+                continue;
+            }
+            const QList<QPair<int, int>> &list = segs[name];
+            if (list.isEmpty()) {
+                continue;
+            }
+            const bool toEnd = list.size() == 1 && list.first().second == len;
+            if (!s.started) {
+                s.started = true;
+                addStart(bi, list.first().first, name);
+            } else if (s.open && list.first().first != 0) {
+                addEnd(s.lastBlock, s.lastEnd, name); // a gap: the run ended in an earlier block
+                s.open = false;
+                s.closed = true;
+                continue;
+            }
+            if (toEnd) {
+                s.open = true;
+                s.lastBlock = bi;
+                s.lastEnd = len;
+            } else {
+                addEnd(bi, list.first().second, name);
+                s.open = false;
+                s.closed = true;
+            }
         }
     }
-    return ev;
+    for (auto it = state.begin(); it != state.end(); ++it) {
+        if (it->open) {
+            addEnd(it->lastBlock, it->lastEnd, it.key());
+        }
+    }
+    return plan;
+}
+
+int xmlAdvance(const OdfXml::Node &n, const OdfXml::Node *next)
+{
+    if (n.kind == OdfXml::Node::Text) {
+        return (n.text.contains(QLatin1Char('\n')) && n.text.trimmed().isEmpty()) ? 0 : n.text.size();
+    }
+    if (n.isElement(QStringLiteral("text:s"))) {
+        return spaceCount(n);
+    }
+    if (isQtTabBeforeBreak(n, next)) {
+        return 0; // Qt's tab before a line break is one character with it
+    }
+    if (n.isElement(QStringLiteral("text:tab")) || n.isElement(QStringLiteral("text:line-break"))
+        || n.isElement(QStringLiteral("draw:frame")) || n.isElement(QStringLiteral("draw:image"))) {
+        return 1;
+    }
+    return 0;
 }
 
 bool pendingAt(const QList<Event> &ev, int offset)
@@ -381,12 +472,23 @@ bool isIndentWhitespace(const OdfXml::Node &n)
 }
 
 // Rebuild children, writing comment boundaries at their document offsets and
-// dropping the point-mark zero-width spaces so they are not saved as text.
-void splice(OdfXml::Node &parent, int *offset, QList<Event> *ev)
+// dropping the point-mark zero-width spaces (only those: a zero-width space the
+// user typed is text and stays).
+void splice(OdfXml::Node &parent, int *offset, QList<Event> *ev, const QSet<int> &marks)
 {
     std::vector<OdfXml::Node> out;
     std::vector<OdfXml::Node> old = std::move(parent.children);
-    for (OdfXml::Node &child : old) {
+    for (size_t k = 0; k < old.size(); ++k) {
+        OdfXml::Node &child = old[k];
+        // The next sibling that is content: Qt indents some children with
+        // newline whitespace that is not text.
+        const OdfXml::Node *next = nullptr;
+        for (size_t j = k + 1; j < old.size(); ++j) {
+            if (!isIndentWhitespace(old[j])) {
+                next = &old[j];
+                break;
+            }
+        }
         if (isIndentWhitespace(child)) {
             out.push_back(std::move(child));
             continue;
@@ -401,7 +503,7 @@ void splice(OdfXml::Node &parent, int *offset, QList<Event> *ev)
                     }
                     emitUpTo(ev, *offset, &out);
                 }
-                if (child.text.at(i) != QChar(kPointMark)) {
+                if (!(child.text.at(i) == QChar(kPointMark) && marks.contains(*offset))) {
                     piece += child.text.at(i);
                 }
                 *offset += 1;
@@ -417,11 +519,11 @@ void splice(OdfXml::Node &parent, int *offset, QList<Event> *ev)
         const bool container = child.kind == OdfXml::Node::Element
             && !child.isElement(QStringLiteral("office:annotation"))
             && !child.isElement(QStringLiteral("office:annotation-end"));
-        const int adv = xmlAdvance(child);
+        const int adv = xmlAdvance(child, next);
         if (adv > 0) {
             *offset += adv;
-        } else if (container && !child.children.empty()) {
-            splice(child, offset, ev);
+        } else if (container && !child.children.empty() && !child.isElement(QStringLiteral("text:tab"))) {
+            splice(child, offset, ev, marks);
         }
         out.push_back(std::move(child));
     }
@@ -481,8 +583,9 @@ void applyFromOdt(QTextDocument *doc, const QByteArray &contentXml)
             break;
         }
         int offset = 0;
-        for (const OdfXml::Node &c : p->children) {
-            walkInline(c, doc, block, &offset, &open, &generated);
+        for (size_t i = 0; i < p->children.size(); ++i) {
+            walkInline(p->children[i], i + 1 < p->children.size() ? &p->children[i + 1] : nullptr, doc, block, &offset,
+                       &open, &generated);
         }
         block = block.next();
     }
@@ -536,20 +639,20 @@ void insertIntoOdt(OdfXml::Node &root, const QTextDocument *doc)
     }
     QList<OdfXml::Node *> paras;
     paragraphNodes(*text, &paras);
-    const QVariantMap xmls = xmlMap(doc);
-    QTextBlock block = doc->begin();
+    const Plan plan = planFor(doc, xmlMap(doc));
+    int bi = 0;
     for (OdfXml::Node *p : paras) {
-        if (!block.isValid() || !p) {
+        if (bi >= doc->blockCount() || !p) {
             break;
         }
-        const QList<Surviving> anns = survivingIn(block, xmls);
-        if (!anns.isEmpty()) {
+        QList<Event> ev = plan.events.value(bi);
+        const QSet<int> marks = plan.marks.value(bi);
+        if (!ev.isEmpty() || !marks.isEmpty()) {
             int offset = 0;
-            QList<Event> ev = eventsFor(anns);
-            splice(*p, &offset, &ev);
+            splice(*p, &offset, &ev, marks);
             emitUpTo(&ev, std::numeric_limits<int>::max(), &p->children); // anything at the paragraph end
         }
-        block = block.next();
+        ++bi;
     }
 }
 
@@ -658,13 +761,6 @@ bool isPointMark(const QTextCharFormat &format, QChar ch)
     return ch == QChar(kPointMark) && format.boolProperty(PointProperty);
 }
 
-QString stripMarks(const QString &text)
-{
-    QString out = text;
-    out.remove(QChar(kPointMark));
-    return out;
-}
-
 QList<int> markPositions(const QTextDocument *doc)
 {
     QList<int> out;
@@ -708,6 +804,52 @@ void removeMarksFromClone(const QTextDocument *original, QTextDocument *clone)
             c.removeSelectedText();
         }
     }
+}
+
+void setCharFormatKeepingComments(QTextCursor *cursor, const QTextCharFormat &plain)
+{
+    if (!cursor || !cursor->hasSelection()) {
+        return;
+    }
+    struct Saved {
+        int from;
+        int to;
+        QTextCharFormat props;
+    };
+    QList<Saved> saved;
+    QTextDocument *doc = cursor->document();
+    const int selStart = cursor->selectionStart();
+    const int selEnd = cursor->selectionEnd();
+    for (QTextBlock b = doc->findBlock(selStart); b.isValid() && b.position() < selEnd; b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            const QTextCharFormat f = frag.charFormat();
+            if (!f.hasProperty(NamesProperty) && !f.hasProperty(PointProperty)) {
+                continue;
+            }
+            const int from = qMax(frag.position(), selStart);
+            const int to = qMin(frag.position() + frag.length(), selEnd);
+            if (to <= from) {
+                continue;
+            }
+            Saved s{from, to, QTextCharFormat()};
+            for (const int prop : {NamesProperty, StartProperty, EndProperty, PointProperty}) {
+                if (f.hasProperty(prop)) {
+                    s.props.setProperty(prop, f.property(prop));
+                }
+            }
+            saved.append(s);
+        }
+    }
+    cursor->beginEditBlock();
+    cursor->setCharFormat(plain);
+    for (const Saved &s : saved) {
+        QTextCursor c(doc);
+        c.setPosition(s.from);
+        c.setPosition(s.to, QTextCursor::KeepAnchor);
+        c.mergeCharFormat(s.props);
+    }
+    cursor->endEditBlock();
 }
 
 QString plainTextWithoutComments(const QTextDocument *doc)
