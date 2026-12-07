@@ -381,7 +381,7 @@ Result build(const BookManifest &book, const Options &options, const PrintLayout
     return r;
 }
 
-int paint(const QTextDocument &doc, QPrinter *printer, const Options &options)
+int paint(const QTextDocument &doc, QPrinter *printer, const Options &options, const QMarginsF *marginsMm)
 {
     if (!printer) {
         return 0;
@@ -391,7 +391,7 @@ int paint(const QTextDocument &doc, QPrinter *printer, const Options &options)
     const QPageLayout layout = printer->pageLayout();
     PrintLayout::Page page;
     page.sheetMm = PrintLayout::sheetSizeMm(layout);
-    page.marginsMm = layout.margins(QPageLayout::Millimeter);
+    page.marginsMm = marginsMm ? *marginsMm : layout.margins(QPageLayout::Millimeter);
     QPainter painter(printer);
     int pages = 0;
     if (painter.isActive()) {
@@ -436,7 +436,8 @@ bool writePdf(const BookManifest &book, const Options &options, const QPageLayou
     pdf.setOutputFileName(path);
     pdf.setPageLayout(layout);
     pdf.setDocName(bookTitle(book));
-    const int n = paint(*r.doc, &pdf, options);
+    const QMarginsF margins = layout.margins(QPageLayout::Millimeter);
+    const int n = paint(*r.doc, &pdf, options, &margins);
     if (pages) {
         *pages = n;
     }

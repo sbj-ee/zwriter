@@ -28,3 +28,7 @@ Captured from the real MainWindow via `./build/zwriter --capture-screenshots doc
 | `book-chapter-details.png` | Chapter Details — title, status (Idea / Outline / Draft / Revised / Final), POV, tags, word target with the current count, synopsis, notes |
 | `book-sidebar-dark.png` | The Book sidebar in the Dark room theme |
 | `book-odt-chapter.png` | An `.odt` chapter ("The Lighthouse", 1.4.1) opened from the Book sidebar; its row count (179 words) matches the status bar |
+| `1.25.0-page-settings-before.png` | File → Page Size & Ruler Units… on 1.24.1: no margins (they were one global print setting) |
+| `1.25.0-page-settings-after.png` | File → Page Size, Margins & Ruler Units… on 1.25.0, a Letter document with 0.5 in margins |
+| `1.25.0-full-page-margins-before.png` | Full Page view on 1.24.1, 1 in margins, page guides off |
+| `1.25.0-full-page-margins-after.png` | Full Page view on 1.25.0 with 0.5 in margins and Page Guides on: the column is 7.5 in wide |

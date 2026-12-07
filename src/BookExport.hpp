@@ -78,7 +78,10 @@ Result build(const BookManifest &book, const Options &options, const PrintLayout
 
 // Paints a built book onto the printer (PDF or paper). Shared by PDF export
 // and Print Book. Returns the page count.
-int paint(const QTextDocument &doc, QPrinter *printer, const Options &options);
+// `marginsMm` (left, top, right, bottom) are the document's margins (1.25.0);
+// without them the printer's own page margins are used.
+int paint(const QTextDocument &doc, QPrinter *printer, const Options &options,
+          const QMarginsF *marginsMm = nullptr);
 
 // build + paint to a PDF file with the printer's page layout.
 bool writePdf(const BookManifest &book, const Options &options, const QPageLayout &layout,

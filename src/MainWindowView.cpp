@@ -404,7 +404,7 @@ QMarginsF MainWindow::pageMarginsPx() const
     // compute identical margins and switching views never touches them.
     const QSizeF native = printerPageSizePx();
     const QSizeF pageMm = PrintLayout::sheetSizeMm(m_printer->pageLayout());
-    const QMarginsF marginsMm = m_printer->pageLayout().margins(QPageLayout::Millimeter);
+    const QMarginsF marginsMm = m_marginsMm;
     const qreal sx = pageMm.width() > 0 ? qMax(1, qRound(native.width())) / pageMm.width() : 1.0;
     const qreal sy = pageMm.height() > 0 ? qMax(1, qRound(native.height())) / pageMm.height() : 1.0;
     return QMarginsF(marginsMm.left() * sx, marginsMm.top() * sy, marginsMm.right() * sx,
@@ -657,7 +657,7 @@ void MainWindow::paintHeaderFooter(QPainter *painter, const QRectF &pageRect,
         topM = fmt.topMargin();
         bottomM = fmt.bottomMargin();
     } else if (printLayout || m_printer) {
-        const QPageLayout layout = printLayout ? *printLayout : m_printer->pageLayout();
+        const QPageLayout layout = printLayout ? *printLayout : documentPageLayout();
         const QMarginsF mm = layout.margins(QPageLayout::Millimeter);
         const QSizeF paperMm = PrintLayout::sheetSizeMm(layout);
         if (paperMm.width() > 0 && paperMm.height() > 0) {
