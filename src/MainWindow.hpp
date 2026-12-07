@@ -54,6 +54,7 @@ class WritingHighlighter;
 class PreviewPane;
 class HelpDialog;
 class OutlinePane;
+class CommentsPane;
 class LibrarySidebar;
 class BookSidebar;
 class QSplitter;
@@ -63,6 +64,11 @@ class MainWindow : public QMainWindow, public zwriter::UpdateHost
     Q_OBJECT
 
 public:
+    // Insert > Comment (1.29.0): a range comment on the selection, a point
+    // comment at the cursor. Returns the new comment's office:name, or empty
+    // in Markdown mode.
+    QString insertComment(const QString &text = QString());
+    CommentsPane *commentsPane() const { return m_comments; }
     // The menu bar, toolbar and status bar are shown (not hidden away).
     bool chromeShown() const;
     // Ctrl+Tab: the editor to the chapter list and back.
@@ -254,6 +260,8 @@ private slots:
     void toggleSpellCheck();
     void toggleMarkdownPreview();
     void toggleOutline();
+    void toggleShowComments();
+    void showPreferences();
     // Outline pane: the caret goes to the heading at `position`, focus to the editor.
     void goToOutlineHeading(int position);
     void toggleLibrary();
@@ -413,6 +421,10 @@ private:
     bool trySmartTypography(QKeyEvent *event);
     bool findInDoc(bool forward);
     void syncViewActions();
+    void updateCommentsVisibility();
+    // Writes what was typed in the comments pane into its comment (before
+    // save, recovery copy, close, new, open).
+    void commitCommentEdits();
     void saveLibrarySettings() const;
     void saveBookSettings() const;
     // What the document looked like when it was opened / last saved; a
@@ -560,11 +572,17 @@ private:
     BookSidebar *m_book = nullptr;
     QString m_cleanText;
     QString m_cleanHtml;
+    QString m_cleanComments; // Annotations::stateDigest at the clean point
     bool m_cleanRich = false;
     bool m_metaDirty = false; // header/footer or properties edited (not in the text)
     PreviewPane *m_preview = nullptr;
     QAction *m_previewAction = nullptr;
     OutlinePane *m_outline = nullptr;
+    CommentsPane *m_comments = nullptr;
+    QAction *m_insertCommentAction = nullptr;
+    QAction *m_showCommentsAction = nullptr;
+    QAction *m_preferencesAction = nullptr;
+    bool m_showComments = true; // view/showComments
     QAction *m_outlineAction = nullptr;
     QAction *m_moveSectionUpAction = nullptr;
     QAction *m_moveSectionDownAction = nullptr;

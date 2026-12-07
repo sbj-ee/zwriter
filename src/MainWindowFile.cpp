@@ -1,6 +1,8 @@
 // MainWindow, part: File: new/open/save/save-as, recent files, export PDF, print, page setup, properties.
 // Moved verbatim from MainWindow.cpp (1.19.0); no behaviour change.
 #include "MainWindow.hpp"
+#include "Annotations.hpp"
+#include "CommentsPane.hpp"
 #include "OutlineDraft.hpp"
 #include "OutlineDraftDialog.hpp"
 #include "OutlineEdit.hpp"
@@ -316,6 +318,10 @@ void MainWindow::resetDocument(bool markdown)
 {
     rememberCursor();
     m_editor->clear();
+    if (m_comments) {
+        m_comments->resetBox();
+        m_comments->rebuildNow();
+    }
     DocumentIo::resetMarkdownFileFormat(m_editor->document()); // LF, no BOM
     m_meta = DocumentMeta{};
     m_meta.ensureDefaults();
@@ -345,6 +351,7 @@ void MainWindow::resetDocument(bool markdown)
 
 bool MainWindow::maybeSave()
 {
+    commitCommentEdits(); // a comment typed in the pane counts as an edit
     if (!m_dirty) {
         return true;
     }
@@ -492,6 +499,7 @@ DocumentIo::SavePatch MainWindow::odtSavePatch(const QTextDocument *doc, const D
 
 bool MainWindow::saveToPath(const QString &path, DocumentIo::Format format)
 {
+    commitCommentEdits(); // Ctrl+S / Save As: the comment box is part of the file
     m_meta.ensureDefaults();
     m_meta.touchEdited();
 
@@ -592,6 +600,7 @@ int MainWindow::alignKeptTocTabs()
 
 bool MainWindow::openPath(const QString &path)
 {
+    commitCommentEdits();
     if (!m_restoringCopy) {
         rememberCursor(); // the file being left
     }
@@ -603,6 +612,10 @@ bool MainWindow::openPath(const QString &path)
         m_highlighter->setDocument(nullptr);
     }
     const bool loaded = DocumentIo::load(m_editor->document(), path, &error);
+    if (m_comments) {
+        m_comments->resetBox(); // the box belonged to the document that was replaced
+        m_comments->rebuildNow();
+    }
     if (m_highlighter) {
         // Highlight now (this also cancels the pass setDocument() queues,
         // which would mark the just-opened document modified).

@@ -17,7 +17,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.28.1 LANGUAGES CXX)
+project(zwriter VERSION 1.29.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -189,7 +189,9 @@ add_executable(zwriter
   src/Outline.cpp
   src/Outline.hpp
   src/OutlinePane.cpp
+  src/CommentsPane.cpp
   src/OutlinePane.hpp
+  src/CommentsPane.hpp
   src/OutlineEdit.cpp
   src/OutlineEdit.hpp
   src/OutlineDraft.cpp
@@ -618,6 +620,31 @@ if(ZWRITER_BUILD_TESTS)
   target_link_libraries(annotations_test PRIVATE Qt6::Widgets Qt6::PrintSupport)
   add_test(NAME annotations COMMAND annotations_test)
   set_tests_properties(annotations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  # Editing comments (1.29.0): insert, edit, reply, resolve, delete, the pane.
+  add_executable(comments_test
+    tests/comments_test.cpp
+    src/Annotations.cpp
+    src/BookExport.cpp
+    src/BookManifest.cpp
+    src/Captions.cpp
+    src/CommentsPane.cpp
+    src/CommentsPane.hpp
+    src/DocumentMeta.cpp
+    src/DocumentIo.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/PrintLayout.cpp
+    src/Theme.cpp
+  )
+  target_include_directories(comments_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
+  target_compile_definitions(comments_test PRIVATE ZW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+  target_link_libraries(comments_test PRIVATE Qt6::Widgets Qt6::PrintSupport Qt6::Test)
+  add_test(NAME comments COMMAND comments_test)
+  set_tests_properties(comments PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   add_executable(stylefonts_test
     tests/stylefonts_test.cpp

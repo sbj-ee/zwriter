@@ -24,6 +24,8 @@
 //      menu switch; cursor memory
 // Run: QT_QPA_PLATFORM=offscreen ctest --output-on-failure
 #include "DocumentIo.hpp"
+#include "Annotations.hpp"
+#include "CommentsPane.hpp"
 #include "Images.hpp"
 #include "ImagePropertiesDialog.hpp"
 #include "PageWidgets.hpp"
@@ -31,6 +33,7 @@
 #include "MainWindow.hpp"
 #include "OutlineDraftDialog.hpp"
 #include <QMenu>
+#include <QPlainTextEdit>
 #include <QPageLayout>
 #include <QPageSize>
 #include <QPainter>
@@ -4548,6 +4551,196 @@ void testHelpGuide()
     QApplication::processEvents();
 }
 
+
+// CM comments in the window (1.29.0): Insert > Comment (Ctrl+Alt+M), the pane
+// beside the page, View > Show Comments persisted, Preferences author.
+void testCommentsWindow(const QString &dir)
+{
+    {
+        QSettings s;
+        s.remove(CommentsPane::showSettingsKey());
+        s.remove(CommentsPane::authorSettingsKey());
+    }
+    const QString odt = dir + QStringLiteral("/comments-window.odt");
+    {
+        QTextDocument d;
+        d.setPlainText(QStringLiteral("Alpha beta gamma.\nSecond line."));
+        QString err;
+        check(DocumentIo::save(&d, odt, DocumentIo::Format::Odt, &err), "CM fixture written", err);
+    }
+    auto *w = new MainWindow;
+    w->resize(1300, 800);
+    w->show();
+    QApplication::processEvents();
+    QAction *ins = w->findChild<QAction *>(QStringLiteral("insertComment"));
+    QAction *show = w->findChild<QAction *>(QStringLiteral("viewShowComments"));
+    QAction *prefs = w->findChild<QAction *>(QStringLiteral("editPreferences"));
+    const QKeySequence key = CommentsPane::insertShortcut();
+    check(ins && ins->shortcut() == key, "CM Insert > Comment has the platform shortcut (Ctrl+Alt+M; Cmd+Option+A on Mac)",
+          ins ? ins->shortcut().toString() : QStringLiteral("(missing)"));
+    QString clash;
+    for (QAction *a : w->findChildren<QAction *>()) {
+        if (a != ins && a->shortcuts().contains(key)) {
+            clash = a->objectName().isEmpty() ? a->text() : a->objectName();
+        }
+    }
+    check(clash.isEmpty(), "CM the Insert > Comment shortcut does not clash with another shortcut", clash);
+    check(show && show->isCheckable() && show->isChecked(), "CM View > Show Comments exists and is on by default");
+    check(prefs != nullptr, "CM Edit > Preferences exists");
+    CommentsPane *pane = w->commentsPane();
+    check(pane && !pane->isVisible(), "CM no comments: the pane is hidden");
+
+    check(w->openPathForTest(odt), "CM opened an ODT");
+    QApplication::processEvents();
+    QTextEdit *ed = editorOf(*w);
+    QTextCursor c(ed->document());
+    c.setPosition(6);
+    c.setPosition(10, QTextCursor::KeepAnchor); // "beta"
+    ed->setTextCursor(c);
+    const QString name = w->insertComment(QStringLiteral("Window comment."));
+    QApplication::processEvents();
+    check(!name.isEmpty() && pane->isVisible() && pane->commentCount() == 1 && pane->currentName() == name,
+          "CM Insert > Comment adds a comment, shows the pane and selects it", QString::number(pane->commentCount()));
+    check(isDirty(*w), "CM inserting a comment makes the document dirty");
+    check(Annotations::all(ed->document()).value(0).creator == CommentsPane::defaultAuthor(),
+          "CM the author is the OS user by default", Annotations::all(ed->document()).value(0).creator);
+
+    // An empty comment from the menu: the pane's text box gets the focus.
+    QTextCursor p(ed->document());
+    p.movePosition(QTextCursor::End);
+    ed->setTextCursor(p);
+    ins->trigger();
+    QApplication::processEvents();
+    check(pane->commentCount() == 2, "CM the menu action inserts a point comment at the cursor",
+          QString::number(pane->commentCount()));
+
+    show->trigger();
+    QApplication::processEvents();
+    check(!show->isChecked() && !pane->isVisible() && !QSettings().value(CommentsPane::showSettingsKey(), true).toBool(),
+          "CM Show Comments off hides the pane and is saved");
+    const QString saved = dir + QStringLiteral("/comments-window-out.odt");
+    check(w->saveToPathForTest(saved), "CM saved");
+    check(Annotations::all(ed->document()).size() == 2, "CM hiding comments does not drop them");
+    w->close();
+    delete w;
+
+    auto *w2 = new MainWindow;
+    w2->show();
+    QApplication::processEvents();
+    QAction *show2 = w2->findChild<QAction *>(QStringLiteral("viewShowComments"));
+    check(show2 && !show2->isChecked(), "CM Show Comments off is restored in a new window");
+    check(w2->openPathForTest(saved), "CM reopened the saved file");
+    waitMs(500); // the pane refreshes 300 ms after a load
+    check(!w2->commentsPane()->isVisible(), "CM ... and its pane stays hidden");
+    show2->trigger();
+    QApplication::processEvents();
+    check(w2->commentsPane()->isVisible() && w2->commentsPane()->commentCount() == 2,
+          "CM turning it on shows both comments", QString::number(w2->commentsPane()->commentCount()));
+    QSettings().setValue(CommentsPane::authorSettingsKey(), QStringLiteral("Pref Author"));
+    QTextCursor c2(editorOf(*w2)->document());
+    c2.setPosition(0);
+    editorOf(*w2)->setTextCursor(c2);
+    const QString n2 = w2->insertComment(QStringLiteral("x"));
+    bool prefAuthor = false;
+    for (const Annotations::Data &a : Annotations::all(editorOf(*w2)->document())) {
+        prefAuthor = prefAuthor || (a.name == n2 && a.creator == QLatin1String("Pref Author"));
+    }
+    check(prefAuthor, "CM the Preferences author is written into new comments");
+    w2->setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Discard);
+    w2->close();
+    delete w2;
+    QSettings().remove(CommentsPane::authorSettingsKey());
+    QSettings().remove(CommentsPane::showSettingsKey());
+}
+
+// CM2 (cross-review of 1.29.0) Ctrl+S commits the comment box; comment-only
+// edits count as unsaved changes.
+void testCommentsSave(const QString &dir)
+{
+    const QString odt = dir + QStringLiteral("/comments-save.odt");
+    {
+        QTextDocument d;
+        d.setPlainText(QStringLiteral("Alpha beta gamma."));
+        QString err;
+        check(DocumentIo::save(&d, odt, DocumentIo::Format::Odt, &err), "CM2 fixture written", err);
+    }
+    auto saveAction = [](MainWindow &w) -> QAction * {
+        for (QAction *a : w.findChildren<QAction *>()) {
+            if (a->shortcuts().contains(QKeySequence(QKeySequence::Save))) {
+                return a;
+            }
+        }
+        return nullptr;
+    };
+    auto *w = new MainWindow;
+    w->resize(1300, 800);
+    w->show();
+    QApplication::processEvents();
+    check(w->openPathForTest(odt), "CM2 opened");
+    waitMs(100);
+    QTextEdit *ed = editorOf(*w);
+    QTextCursor c(ed->document());
+    c.setPosition(6);
+    c.setPosition(10, QTextCursor::KeepAnchor);
+    ed->setTextCursor(c);
+    const QString name = w->insertComment(); // empty: the box takes the focus
+    QApplication::processEvents();
+    CommentsPane *pane = w->commentsPane();
+    check(!name.isEmpty() && pane->currentName() == name && pane->textEdit()->toPlainText().isEmpty(),
+          "CM2 Insert > Comment with no text opens an empty box for the new comment");
+    pane->textEdit()->setPlainText(QStringLiteral("Typed, never clicked away."));
+    check(pane->boxIsDirty(), "CM2 typing marks the box edited");
+    QAction *save = saveAction(*w);
+    check(save != nullptr, "CM2 found the Save action");
+    if (save) {
+        save->trigger(); // Ctrl+S
+    }
+    QApplication::processEvents();
+    check(!w->hasUnsavedChanges(), "CM2 saved: the window is clean");
+    {
+        QTextDocument back;
+        QString err;
+        check(DocumentIo::load(&back, odt, &err), "CM2 reloaded the saved file", err);
+        const auto all = Annotations::all(&back);
+        check(all.size() == 1 && all.first().text == QLatin1String("Typed, never clicked away."),
+              "CM2 Ctrl+S saved the comment body typed in the pane",
+              all.isEmpty() ? QStringLiteral("(no comment)") : all.first().text);
+    }
+
+    // Edit only the comment text in the pane: that alone is an unsaved change.
+    pane->textEdit()->setPlainText(QStringLiteral("Second edit."));
+    check(!w->hasUnsavedChanges(), "CM2 (the box is not applied until it is committed)");
+    w->setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Cancel);
+    check(!w->close() && w->isVisible(), "CM2 closing with a typed comment asks, and Cancel keeps the window");
+    check(w->hasUnsavedChanges(), "CM2 the typed comment made the window dirty");
+    w->setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Save);
+    QApplication::processEvents();
+    w->close();
+    {
+        QTextDocument back;
+        QString err;
+        check(DocumentIo::load(&back, odt, &err) && Annotations::all(&back).value(0).text == QLatin1String("Second edit."),
+              "CM2 Save on close wrote the comment typed last", Annotations::all(&back).value(0).text);
+    }
+    delete w;
+
+    // Resolve / reply alone (no text change) are unsaved changes too.
+    auto *w2 = new MainWindow;
+    w2->show();
+    QApplication::processEvents();
+    check(w2->openPathForTest(odt), "CM2 reopened");
+    waitMs(500);
+    check(!w2->hasUnsavedChanges(), "CM2 opening is clean");
+    CommentsPane *p2 = w2->commentsPane();
+    p2->selectComment(Annotations::all(editorOf(*w2)->document()).value(0).name);
+    p2->toggleResolvedCurrent();
+    QApplication::processEvents();
+    check(w2->hasUnsavedChanges(), "CM2 Resolve alone makes the document unsaved");
+    w2->setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Discard);
+    w2->close();
+    delete w2;
+}
+
 void testSettingsPersist()
 {
     {
@@ -5343,6 +5536,12 @@ int main(int argc, char **argv)
     Recovery::setRootDirForTesting(dataDir.path() + QStringLiteral("/recovery"));
 
     PromptWatcher prompts;
+    if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_COMMENTS")) { // quick local runs
+        testCommentsWindow(dataDir.path());
+        testCommentsSave(dataDir.path());
+        std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
+        return g_failures ? 1 : 0;
+    }
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_CLOSE")) { // quick local runs
         testFileClose(dataDir.path());
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
@@ -5523,6 +5722,8 @@ int main(int argc, char **argv)
     testHelpGuide();
     testRecovery(dataDir.path(), prompts);
     testSettingsPersist();
+    testCommentsWindow(dataDir.path());
+    testCommentsSave(dataDir.path());
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

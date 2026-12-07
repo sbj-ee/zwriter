@@ -29,6 +29,7 @@
 #include "OutlineDraft.hpp"
 #include "OutlineEdit.hpp"
 #include "OutlinePane.hpp"
+#include "CommentsPane.hpp"
 #include "PreviewPane.hpp"
 #include "PrintLayout.hpp"
 #include "PropertiesDialog.hpp"
@@ -105,6 +106,9 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QStyle>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -257,6 +261,10 @@ MainWindow::MainWindow(QWidget *parent)
     m_book->hide();
     m_splitter->addWidget(m_book);
     m_splitter->addWidget(m_desk);
+    // Comments (1.29.0): right beside the page, in its margin.
+    m_comments = new CommentsPane(m_splitter);
+    m_comments->hide();
+    m_splitter->addWidget(m_comments);
     // Outline: right of the page, left of the Markdown preview (1.20.0).
     m_outline = new OutlinePane(m_splitter);
     m_outline->hide();
@@ -268,9 +276,14 @@ MainWindow::MainWindow(QWidget *parent)
     m_splitter->setStretchFactor(1, 0);
     m_splitter->setStretchFactor(2, 3);
     m_splitter->setStretchFactor(3, 0);
-    m_splitter->setStretchFactor(4, 2);
+    m_splitter->setStretchFactor(4, 0);
+    m_splitter->setStretchFactor(5, 2);
     m_preview->attachEditor(m_editor);
     m_outline->attachEditor(m_editor);
+    m_showComments = CommentsPane::loadShowSetting();
+    m_editor->setShowComments(m_showComments);
+    m_comments->attachEditor(m_editor);
+    connect(m_comments, &CommentsPane::rebuilt, this, [this]() { updateCommentsVisibility(); });
     connect(m_outline, &OutlinePane::headingActivated, this, &MainWindow::goToOutlineHeading);
     connect(m_outline, &OutlinePane::escapePressed, this, [this]() { m_editor->setFocus(); });
     connect(m_outline, &OutlinePane::moveRequested, this, [this](int position, int delta) {
@@ -913,6 +926,12 @@ void MainWindow::buildEditMenu()
     replaceAct->setShortcuts(replaceKeys);
     connect(replaceAct, &QAction::triggered, this, &MainWindow::showReplace);
 
+    m_editMenu->addSeparator();
+    m_preferencesAction = m_editMenu->addAction(QStringLiteral("Pre&ferences…"));
+    m_preferencesAction->setObjectName(QStringLiteral("editPreferences"));
+    m_preferencesAction->setMenuRole(QAction::PreferencesRole);
+    connect(m_preferencesAction, &QAction::triggered, this, &MainWindow::showPreferences);
+
     // Outline editing: sections move and change level as a whole, in rich
     // and Markdown documents alike. Each is one undo step.
     m_editMenu->addSeparator();
@@ -1256,6 +1275,17 @@ void MainWindow::buildInsertMenu()
     m_mathReplaceAction->setToolTip(QStringLiteral(
         "Typing >= <= != -> => gives ≥ ≤ ≠ → ⇒ (not in code or monospace text); Ctrl+Z brings the typed pair back"));
     connect(m_mathReplaceAction, &QAction::toggled, this, [](bool on) { Symbols::setAutoReplaceEnabled(on); });
+    // Insert > Comment (1.29.0). Ctrl+Alt+C is Code Block; Ctrl+Alt+M is
+    // Word's comment key and free here. On macOS Cmd+Option+M is Minimize All,
+    // so the Mac uses Cmd+Option+A (Word for Mac's key).
+    m_insertCommentAction = m_insertMenu->addAction(QStringLiteral("&Comment"));
+    m_insertCommentAction->setObjectName(QStringLiteral("insertComment"));
+    m_insertCommentAction->setShortcut(CommentsPane::insertShortcut());
+    m_insertCommentAction->setToolTip(QStringLiteral(
+        "Comment on the selected text, or at the cursor when nothing is selected (%1)")
+                                           .arg(CommentsPane::insertShortcutText()));
+    connect(m_insertCommentAction, &QAction::triggered, this, [this]() { insertComment(); });
+    addAction(m_insertCommentAction);
     m_insertMenu->addSeparator();
     for (QAction *a : {m_insertTableAction, m_insertImageAction, m_insertCaptionAction, m_pageBreakAction}) {
         if (a) {
@@ -1471,6 +1501,14 @@ void MainWindow::buildViewMenu()
     m_outlineAction->setToolTip(QStringLiteral(
         "Show the document's headings beside the editor; click one to jump to it (Ctrl+Alt+O)"));
     connect(m_outlineAction, &QAction::triggered, this, &MainWindow::toggleOutline);
+
+    m_showCommentsAction = m_viewMenu->addAction(QStringLiteral("Show &Comments"));
+    m_showCommentsAction->setObjectName(QStringLiteral("viewShowComments"));
+    m_showCommentsAction->setCheckable(true);
+    m_showCommentsAction->setChecked(m_showComments);
+    m_showCommentsAction->setToolTip(QStringLiteral(
+        "Show the comments pane and the comment highlight in the page (they are never printed)"));
+    connect(m_showCommentsAction, &QAction::triggered, this, &MainWindow::toggleShowComments);
 
     m_libraryAction = m_viewMenu->addAction(QStringLiteral("Li&brary Sidebar"));
     m_libraryAction->setCheckable(true);
@@ -1871,6 +1909,11 @@ void MainWindow::syncViewActions()
         const QSignalBlocker b(m_outlineAction);
         m_outlineAction->setChecked(m_outlineWanted);
     }
+    if (m_showCommentsAction) {
+        const QSignalBlocker b(m_showCommentsAction);
+        m_showCommentsAction->setChecked(m_showComments);
+    }
+    updateCommentsVisibility();
     if (m_libraryAction && m_library) {
         const QSignalBlocker b(m_libraryAction);
         m_libraryAction->setChecked(m_library->isVisibleTo(this));
@@ -1886,6 +1929,86 @@ void MainWindow::toggleMarkdownPreview()
     m_previewWanted = !m_previewWanted;
     PreviewPane::saveVisibleSetting(m_previewWanted);
     syncViewActions();
+}
+
+void MainWindow::updateCommentsVisibility()
+{
+    if (!m_comments || !m_editor) {
+        return;
+    }
+    // Shown while Show Comments is on, in an ODT document that has comments.
+    const bool show = m_showComments && !m_markdownMode && Annotations::present(m_editor->document());
+    if (m_comments->isVisibleTo(this) != show) {
+        m_comments->setVisible(show);
+    }
+}
+
+void MainWindow::commitCommentEdits()
+{
+    if (m_comments) {
+        m_comments->commitPending();
+    }
+}
+
+void MainWindow::toggleShowComments()
+{
+    m_showComments = !m_showComments;
+    CommentsPane::saveShowSetting(m_showComments);
+    m_editor->setShowComments(m_showComments);
+    m_comments->rebuildNow();
+    updateCommentsVisibility();
+    syncViewActions();
+}
+
+QString MainWindow::insertComment(const QString &text)
+{
+    if (m_markdownMode || !m_editor) {
+        statusBar()->showMessage(QStringLiteral("Comments are for ODT documents."), 5000);
+        return QString();
+    }
+    QTextCursor cursor = m_editor->textCursor();
+    const QString name = Annotations::insertComment(&cursor, CommentsPane::author(), text);
+    if (name.isEmpty()) {
+        return name;
+    }
+    m_editor->setTextCursor(cursor);
+    if (!m_showComments) {
+        toggleShowComments(); // a new comment is meant to be seen
+    }
+    m_comments->rebuildNow();
+    updateCommentsVisibility();
+    m_comments->selectComment(name);
+    m_editor->setTextCursor(cursor);
+    if (text.isEmpty()) {
+        m_comments->focusText(); // type the comment, then Save Text or click away
+    }
+    m_editor->viewport()->update();
+    return name;
+}
+
+void MainWindow::showPreferences()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Preferences"));
+    auto *form = new QFormLayout(&dlg);
+    auto *author = new QLineEdit(&dlg);
+    author->setObjectName(QStringLiteral("prefCommentAuthor"));
+    author->setPlaceholderText(CommentsPane::defaultAuthor());
+    const QString current = QSettings().value(CommentsPane::authorSettingsKey()).toString();
+    author->setText(current);
+    form->addRow(QStringLiteral("Comment author:"), author);
+    auto *hint = new QLabel(QStringLiteral("Written into new comments and replies. Leave empty to use your account name (%1).")
+                                .arg(CommentsPane::defaultAuthor()),
+                            &dlg);
+    hint->setWordWrap(true);
+    form->addRow(hint);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() == QDialog::Accepted) {
+        CommentsPane::setAuthor(author->text());
+    }
 }
 
 void MainWindow::toggleOutline()
@@ -2242,6 +2365,7 @@ void MainWindow::applyTheme()
                                       .arg(c.border.name()));
         m_preview->applyTheme(c, markdownFont());
         m_outline->applyTheme(c);
+        m_comments->applyTheme(c);
         m_library->applyTheme(c);
         m_book->applyTheme(c);
     }
@@ -2306,6 +2430,7 @@ void MainWindow::captureCleanBaseline()
 {
     const QTextDocument *doc = m_editor->document();
     m_cleanText = doc->toRawText();
+    m_cleanComments = Annotations::stateDigest(doc);
     // TXT / Markdown save the text only; ODT / RTF also keep the formatting.
     m_cleanRich = m_currentFormat != DocumentIo::Format::Txt
         && m_currentFormat != DocumentIo::Format::Markdown;
@@ -2317,6 +2442,9 @@ bool MainWindow::contentDiffersFromClean() const
     const QTextDocument *doc = m_editor->document();
     if (doc->toRawText() != m_cleanText) {
         return true;
+    }
+    if (!m_markdownMode && Annotations::stateDigest(doc) != m_cleanComments) {
+        return true; // a comment was edited, replied to, resolved, moved or deleted
     }
     return m_cleanRich && doc->toHtml() != m_cleanHtml;
 }
@@ -3216,6 +3344,10 @@ void MainWindow::setMarkdownMode(bool on)
     if (m_outline) {
         m_outline->setMarkdown(on);
     }
+    if (m_insertCommentAction) {
+        m_insertCommentAction->setEnabled(!on); // comments are ODT only
+    }
+    updateCommentsVisibility();
     if (m_ruler) {
         m_ruler->setVisible(!on && m_rulerAction && m_rulerAction->isChecked());
     }

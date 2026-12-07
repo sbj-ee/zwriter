@@ -32,7 +32,7 @@ Use **File → Open…** (`Ctrl+O`) or **File → Open Recent** (`Ctrl+1` … `C
 
 **File → Close** (`Ctrl+W`, `Cmd+W` on Mac) puts the current document away and leaves a blank untitled document, as if you had just started zwriter (ODT, with your new-document page size and margins). If the document has unsaved changes, you are asked to Save, Don't Save or Cancel; Cancel (or a Save that does not finish) leaves the document as it is. The closed file stays on Open Recent. **File → Quit** still closes the app.
 
-**Comments in an ODT.** Comments written in LibreOffice or another word processor (range comments and point comments) stay in the file when you open and save it. In the editor, a highlighted range or a small marker shows where a comment is; hover it to read the author and the text. You cannot add, edit or list comments in zwriter yet. Markdown, plain text, print, PDF and EPUB leave comments out. If you delete the words a comment is attached to, the comment is dropped.
+**Comments in an ODT.** Select text and choose **Insert → Comment** (`Ctrl+Alt+M`; on macOS `Cmd+Option+A`) to comment on it; with nothing selected the comment sits at the cursor. The **Comments pane** beside the page lists every comment in order with author, date and text. Click a comment to select its text in the page; below the list you can change its text (**Save Text**, or just click away), type a **Reply**, **Resolve** / **Reopen** it, or **Delete** it (the commented text stays). Comments written in LibreOffice or Word, with their replies, are kept and shown. The author is your name from the operating system; change it under **Edit → Preferences…**. **View → Show Comments** hides or shows the pane and the highlight. Undo brings back a deleted comment but not a text edit, a resolve or a deleted reply. Markdown, plain text, print, PDF and EPUB leave comments out. If you delete the words a comment is attached to, the comment and its replies are dropped.
 
 
 **Crash recovery.** While a document has unsaved changes, zwriter keeps a copy of them in a private folder: a few seconds after you stop typing, and at least once a minute while you type. It never writes your own file; only **Save** does that. If zwriter crashes, the power goes or it is forced to quit, the next start lists the documents it kept: **Restore** opens them with their changes unsaved (save to keep them), **Discard** deletes the copies and **Decide Later** asks again next time. If the file was changed on disk after the copy was kept, **Save** asks where to save, so neither version is lost. Copies are deleted when you save, choose *Don't Save* or close normally, and after 30 days. **File → Keep Recovery Copies** turns this off.
@@ -164,6 +164,7 @@ These formatting shortcuts apply in rich-text documents (the Format menu is hidd
 | Insert Table… | Ctrl+Shift+I |
 | Insert Page Break | Ctrl+Enter |
 | Insert → Symbol… | Ctrl+Shift+Y |
+| Insert → Comment | Ctrl+Alt+M (macOS: Cmd+Option+A) |
 
 ### View and Help
 

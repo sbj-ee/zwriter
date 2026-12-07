@@ -62,6 +62,9 @@ public:
     void paintAnnotations(QPainter *p, const QRectF &docClip) const;
     // True on the dark themes: the shade is a light veil instead of a dark one.
     void setDarkPage(bool dark);
+    // View > Show Comments (1.29.0): off hides the comment highlight and tooltip.
+    void setShowComments(bool show);
+    bool showComments() const { return m_showComments; }
     bool darkPage() const { return m_darkPage; }
     bool isZoomed() const { return m_zoom != 1.0; }
     QPoint toDocument(const QPoint &viewportPos) const;
@@ -117,6 +120,7 @@ protected:
 
 private:
     bool m_darkPage = false;
+    bool m_showComments = true;
     void reapplyPageSize();
     void updateInset();
     void restartCaretBlink();

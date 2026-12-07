@@ -3,6 +3,42 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.29.0] — 2026-12-07
+
+Write, read and answer comments in an ODT.
+
+- **Insert → Comment** (`Ctrl+Alt+M`; macOS `Cmd+Option+A`, since `Cmd+Option+M` is the
+  system's Minimize All). A selection gets a range comment, no selection a point comment. The new
+  comment is selected in the pane with the cursor in its text box; click away or press Save Text.
+- **Comments pane** beside the page: comments in document order with author, date and text,
+  replies under their comment. Click a comment to select its text. Edit, Reply, Resolve / Reopen
+  (`loext:resolved`) and Delete (the commented text stays). The pane shows while View → Show
+  Comments is on and the ODT has comments.
+- **Replies the LibreOffice way.** A reply is its own `office:annotation` with
+  `loext:parent-name` = the first comment of the thread, written right after that comment's start.
+  A LibreOffice file with replies round-trips unchanged; LibreOffice reads zwriter's new comments
+  and replies. A reply to a reply attaches to the thread's first comment (as LibreOffice does).
+- **Author** comes from **Edit → Preferences…**, else the operating system's full name, else the
+  login name. **View → Show Comments** (default on) hides the pane and the highlight and is
+  remembered. `dc:date` is local time without an offset (`2026-12-07T03:30:00`), as LibreOffice
+  writes it; LibreOffice converts a date with an offset to UTC and drops the offset.
+- Comments never appear in print, PDF, Markdown, plain text, EPUB or the joined book.
+- **Fixed:** a range comment on text typed right after a point comment was silently ignored.
+- **Saving keeps what you typed.** Ctrl+S, Save As, Save on close, New, Open and recovery copies
+  first write the comment text box into its comment. A comment edit, reply, resolve or delete on
+  its own counts as an unsaved change. The text box is written only if you typed in it, and only
+  into the comment (and document) it was loaded from; moving through the list with the arrow keys
+  no longer carries one comment's text to another.
+- **Point and range comments coexist.** A point comment inside a range no longer cuts the range
+  short, and a range over a point comment leaves it a point comment.
+- **Hostile files.** Reply cycles and heavily duplicated reply names in a file no longer overflow
+  the stack or take exponential time.
+
+Known limitations: Undo brings back a deleted comment (and removes an inserted one) but does not
+undo editing a comment's text, resolving it, or deleting a reply (comment data sits outside the
+text undo stack). If the text a comment is anchored to is deleted, its replies go with it. Comments
+are ODT only; Markdown mode disables Insert → Comment.
+
 ## [1.28.1] — 2026-12-07
 
 Keep comments in an ODT through open and save (a data-loss fix).
