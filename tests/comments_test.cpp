@@ -854,6 +854,21 @@ void testPaneTheme()
     }
 }
 
+// How much `img` differs from `base`: the summed colour distance (a stronger
+// tint, or a tint plus an underline, always gives a larger number; a pixel
+// count can stay the same when both already exceed a threshold).
+qint64 differenceSum(const QImage &img, const QImage &base)
+{
+    qint64 n = 0;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor a = img.pixelColor(x, y), b = base.pixelColor(x, y);
+            n += std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue());
+        }
+    }
+    return n;
+}
+
 // Count pixels in `img` that differ from `base` by more than a little.
 int changedPixels(const QImage &img, const QImage &base)
 {
@@ -907,9 +922,11 @@ void testHighlight(const QString &dir)
         QApplication::processEvents();
         const QImage sel = ed.viewport()->grab().toImage();
         const int selPixels = changedPixels(sel, plain);
-        check(selPixels > onPixels + (dark ? 20 : 40) && ed.commentHighlights().size() == 1,
+        const qint64 onSum = differenceSum(on, plain);
+        const qint64 selSum = differenceSum(sel, plain);
+        check(selSum > onSum + onSum / 5 && selPixels >= onPixels && ed.commentHighlights().size() == 1,
               qPrintable(tag + QStringLiteral("L selected in the pane: stronger highlight (and underline)")),
-              QStringLiteral("%1 -> %2 pixels").arg(onPixels).arg(selPixels));
+              QStringLiteral("%1 -> %2 (summed colour difference)").arg(onSum).arg(selSum));
         ed.setSelectedComment(QString());
 
         ed.setShowComments(false);
