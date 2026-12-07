@@ -2768,7 +2768,7 @@ void testPageSizeAndUnits(const QString &root)
         check(r->unitLabel() == QLatin1String("cm"), "P ruler labelled cm");
         const qreal colCm = PageSetup::pxToUnit(r->columnWidth(), PageSetup::Unit::Cm);
         check(qAbs(colCm - (21.0 - 5.08)) < 0.1, "P A4 column is 15.92 cm", QString::number(colCm));
-        { QTextCursor c(ed->document()); c.select(QTextCursor::Document); c.insertText(QStringLiteral("Ein Brief auf A4 (210 × 297 mm). The ruler counts centimetres from "
+        { QTextCursor c(ed->document()); c.select(QTextCursor::Document); c.insertText(QStringLiteral("Ein Brief auf A4 (210 × 297 mm). The ruler counts centimeters from "
                                         "the left margin.")); }
         QTest::qWait(300);
         if (!shots.isEmpty()) {
@@ -2836,6 +2836,172 @@ void testPageSizeAndUnits(const QString &root)
         } else {
             s.remove(it.key());
         }
+    }
+    s.sync();
+}
+
+// 1.25.0: margins are per document: stored in .odt, read back, the defaults
+// for everything else, drawn by the page, the ruler and the guides.
+bool sameMarginsTol(const QMarginsF &a, const QMarginsF &b, qreal tol = 0.01)
+{
+    return qAbs(a.left() - b.left()) <= tol && qAbs(a.top() - b.top()) <= tol && qAbs(a.right() - b.right()) <= tol
+        && qAbs(a.bottom() - b.bottom()) <= tol;
+}
+
+QString marginsText(const QMarginsF &m)
+{
+    return QStringLiteral("L%1 T%2 R%3 B%4").arg(m.left()).arg(m.top()).arg(m.right()).arg(m.bottom());
+}
+
+void testPageMargins(const QString &root)
+{
+    QVariantMap saved;
+    for (const char *k : {"view/fullPageView", "view/fitPageWidth", "view/ruler"}) {
+        saved.insert(QLatin1String(k), QSettings().value(QLatin1String(k)));
+    }
+    {
+        QSettings s;
+        for (const char *k : {PageSetup::kNewDocMarginLeftKey, PageSetup::kNewDocMarginTopKey,
+                              PageSetup::kNewDocMarginRightKey, PageSetup::kNewDocMarginBottomKey,
+                              "print/marginLeftMm", "print/marginTopMm", "print/marginRightMm", "print/marginBottomMm"}) {
+            s.remove(QLatin1String(k));
+        }
+        s.remove(QLatin1String(PageSetup::kNewDocSizeKey));
+        s.setValue(QStringLiteral("view/fullPageView"), true);
+        s.setValue(QStringLiteral("view/fitPageWidth"), false);
+        s.setValue(QStringLiteral("view/ruler"), true);
+        s.sync();
+    }
+    const QString shots = qEnvironmentVariable("ZW_SHOT_DIR");
+    if (!shots.isEmpty()) {
+        QDir().mkpath(shots);
+    }
+    const QMarginsF factory = PageSetup::factoryMarginsMm();
+    const QMarginsF narrow(12.7, 12.7, 12.7, 12.7);
+    const QString narrowOdt = root + QStringLiteral("/margins-narrow.odt");
+    const QString plainOdt = root + QStringLiteral("/margins-plain.odt");
+    const QString legacyOdt = root + QStringLiteral("/margins-legacy.odt");
+    const QString mdPath = root + QStringLiteral("/margins.md");
+    writeFile(mdPath, "# Notes\n\nMarkdown has no page margins.\n");
+    {
+        MainWindow w;
+        w.resize(1100, 820);
+        w.show();
+        QApplication::processEvents();
+        check(sameMarginsTol(w.documentMarginsMm(), factory), "M new document starts at 1 in", marginsText(w.documentMarginsMm()));
+        Ruler *r = w.ruler();
+        check(r && qAbs(PageSetup::pxToUnit(r->columnWidth(), PageSetup::Unit::Inch) - 6.5) < 0.05, "M Letter column is 6.5 in at 1 in margins");
+
+        QTextEdit *ed = editorOf(w);
+        { QTextCursor c(ed->document()); c.select(QTextCursor::Document);
+          c.insertText(QStringLiteral("The margins of this page are per document. This one has half-inch margins, so the "
+                                      "text column is wider than on a document that keeps the one-inch default. The page "
+                                      "guides and the ruler follow the margins, and the file stores them.")); }
+        QAction *guides = nullptr;
+        for (QAction *a : w.findChildren<QAction *>()) {
+            if (a->text() == QStringLiteral("Page &Guides")) {
+                guides = a;
+            }
+        }
+        if (guides && !guides->isChecked()) {
+            guides->setChecked(true);
+            QMetaObject::invokeMethod(&w, "togglePageGuides");
+        }
+        check(w.saveToPathForTest(plainOdt), "M save an .odt at 1 in");
+        check(!w.hasUnsavedChanges(), "M saved: no '*'");
+
+        check(w.changeDocumentMargins(narrow), "M changing the margins reports a change");
+        QApplication::processEvents();
+        check(sameMarginsTol(w.documentMarginsMm(), narrow), "M margins applied", marginsText(w.documentMarginsMm()));
+        check(w.hasUnsavedChanges(), "M a margin change marks an .odt modified");
+        check(!w.changeDocumentMargins(narrow), "M the same margins again report no change");
+        check(r && qAbs(PageSetup::pxToUnit(r->columnWidth(), PageSetup::Unit::Inch) - 7.5) < 0.05,
+              "M the ruler column follows: 7.5 in at 0.5 in margins",
+              r ? QString::number(PageSetup::pxToUnit(r->columnWidth(), PageSetup::Unit::Inch)) : QString());
+        const QPair<qreal, qreal> col = w.pageGuideColumn();
+        const QMarginsF px = w.documentPageLayout().margins(QPageLayout::Millimeter);
+        check(sameMarginsTol(px, narrow, 0.001), "M documentPageLayout() carries the margins", marginsText(px));
+        check(col.second > col.first && qAbs((col.second - col.first) - 7.5 * 96.0) < 4.0,
+              "M the page guides are 7.5 in apart", QString::number(col.second - col.first));
+        QTest::qWait(300);
+        if (!shots.isEmpty()) {
+            w.grab().save(shots + QStringLiteral("/full-page-margins.png"));
+        }
+        check(w.saveToPathForTest(narrowOdt), "M save an .odt at 0.5 in");
+        check(!w.hasUnsavedChanges(), "M saved again: no '*'");
+        const QString pdf = root + QStringLiteral("/margins.pdf");
+        check(w.exportPdfTo(pdf), "M export a PDF with the margins");
+
+        // Oversized margins are limited to the sheet.
+        w.changeDocumentMargins(QMarginsF(500, 500, 500, 500));
+        const QMarginsF big = w.documentMarginsMm();
+        check(big.left() + big.right() <= 215.9 - PageSetup::kMinTextAreaMm + 0.01 && big.top() + big.bottom() <= 279.4 - PageSetup::kMinTextAreaMm + 0.01,
+              "M margins are limited to leave the minimum text area", marginsText(big));
+        w.changeDocumentMargins(narrow);
+        ed->document()->setModified(false);
+    }
+    // A file with no margins in styles.xml: same file, styles.xml removed.
+    QFile::remove(legacyOdt);
+    QFile::copy(plainOdt, legacyOdt);
+    QProcess::execute(QStringLiteral("zip"), {QStringLiteral("-q"), QStringLiteral("-d"), legacyOdt, QStringLiteral("styles.xml")});
+    {
+        MainWindow w;
+        w.show();
+        QApplication::processEvents();
+        check(w.openPathForTest(narrowOdt) && sameMarginsTol(w.documentMarginsMm(), narrow),
+              "M an .odt reopens with its own margins", marginsText(w.documentMarginsMm()));
+        check(!w.hasUnsavedChanges(), "M opening sets no '*'");
+        check(w.openPathForTest(plainOdt) && sameMarginsTol(w.documentMarginsMm(), factory),
+              "M the next document has its own margins (1 in)", marginsText(w.documentMarginsMm()));
+
+        PageSetup::setDefaultMarginsMm(QMarginsF(20, 22, 18, 24));
+        const QMarginsF mine(20, 22, 18, 24);
+        check(w.openPathForTest(legacyOdt) && sameMarginsTol(w.documentMarginsMm(), mine),
+              "M an .odt that stores no margins opens with the new-document defaults", marginsText(w.documentMarginsMm()));
+        check(w.openPathForTest(narrowOdt) && sameMarginsTol(w.documentMarginsMm(), narrow), "M and the stored ones win again");
+        check(w.openPathForTest(mdPath) && sameMarginsTol(w.documentMarginsMm(), mine),
+              "M Markdown opens with the defaults", marginsText(w.documentMarginsMm()));
+        check(w.changeDocumentMargins(factory), "M margins change in a Markdown document");
+        check(!w.hasUnsavedChanges(), "M ...without marking the Markdown file modified");
+
+        QMetaObject::invokeMethod(&w, "fileNew");
+        QApplication::processEvents();
+        check(sameMarginsTol(w.documentMarginsMm(), mine), "M File > New uses the new-document margins",
+              marginsText(w.documentMarginsMm()));
+        PageSetup::setDefaultMarginsMm(factory);
+        QMetaObject::invokeMethod(&w, "fileNew");
+        QApplication::processEvents();
+        check(sameMarginsTol(w.documentMarginsMm(), factory), "M and 1 in again after the default is reset",
+              marginsText(w.documentMarginsMm()));
+        // A smaller sheet with big margins re-clamps.
+        w.setDocumentMarginsForTest(QMarginsF(70, 25.4, 70, 25.4));
+        w.setDocumentPageSizeForTest(QPageSize(QPageSize::A5));
+        check(w.documentMarginsMm().left() + w.documentMarginsMm().right() <= 148 - PageSetup::kMinTextAreaMm + 0.01,
+              "M a smaller sheet pulls oversized margins in", marginsText(w.documentMarginsMm()));
+    }
+    {
+        // Screenshot of the dialog with narrow margins (the document's sheet is Letter).
+        PageSettingsDialog dlg(PageSetup::Unit::Inch, QPageSize(QPageSize::Letter), QPageSize::Letter, narrow,
+                               PageSetup::factoryMarginsMm());
+        dlg.show();
+        QApplication::processEvents();
+        if (!shots.isEmpty()) {
+            dlg.grab().save(shots + QStringLiteral("/settings-dialog-margins.png"));
+        }
+        dlg.close();
+    }
+    PageSetup::setRulerUnit(PageSetup::Unit::Inch);
+    QSettings s;
+    for (auto it = saved.cbegin(); it != saved.cend(); ++it) {
+        if (it.value().isValid()) {
+            s.setValue(it.key(), it.value());
+        } else {
+            s.remove(it.key());
+        }
+    }
+    for (const char *k : {PageSetup::kNewDocMarginLeftKey, PageSetup::kNewDocMarginTopKey,
+                          PageSetup::kNewDocMarginRightKey, PageSetup::kNewDocMarginBottomKey}) {
+        s.remove(QLatin1String(k));
     }
     s.sync();
 }
@@ -4795,6 +4961,11 @@ int main(int argc, char **argv)
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
         return g_failures ? 1 : 0;
     }
+    if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_MARGINS")) { // quick local runs / screenshots
+        testPageMargins(dataDir.path());
+        std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
+        return g_failures ? 1 : 0;
+    }
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_PARAGRAPH")) { // quick local runs
         testParagraphFormatting();
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
@@ -4856,6 +5027,7 @@ int main(int argc, char **argv)
     testOutlineEditWindow(dataDir.path());
     testNewFromOutline(dataDir.path());
     testPageSizeAndUnits(dataDir.path());
+    testPageMargins(dataDir.path());
     testSymbols();
     testSubSuperscript(dataDir.path());
     testViewZoom(dataDir.path());
