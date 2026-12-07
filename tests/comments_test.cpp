@@ -25,6 +25,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPageLayout>
 #include <QPageSize>
@@ -193,6 +194,32 @@ void testInsert()
     check(Annotations::all(&f.doc).size() == 1 && Annotations::plainTextWithoutComments(&f.doc) == kText
               && !f.doc.toPlainText().contains(kZw),
           "I Undo removes the point comment and its mark in one step", QString::number(Annotations::all(&f.doc).size()));
+    // Text typed after a point comment inherits its format; a range comment
+    // on that text must still anchor (1.29.0 bug found while testing the pane).
+    {
+        QTextDocument d;
+        d.setPlainText(QStringLiteral("Start"));
+        QTextCursor c(&d);
+        c.movePosition(QTextCursor::End);
+        const QString pt = Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("point"), kWhen);
+        c.insertText(QStringLiteral(" typed after"));
+        QTextCursor sel(&d);
+        const int at = d.toPlainText().indexOf(QStringLiteral("typed"));
+        sel.setPosition(at);
+        sel.setPosition(at + 5, QTextCursor::KeepAnchor);
+        const QString rg = Annotations::insertComment(&sel, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+        check(anchoredText(d, rg) == QStringLiteral("typed"), "I a range comment on text typed after a point comment anchors",
+              anchoredText(d, rg));
+        check(find(d, pt).name == pt && !find(d, pt).range && Annotations::all(&d).size() == 2,
+              "I ... and the point comment is still a point comment");
+        QTemporaryDir td;
+        QString err;
+        const QString xml = saveTo(&d, td.filePath(QStringLiteral("inh.odt")), &err);
+        check(xml.contains(QStringLiteral("<office:annotation-end office:name=\"%1\"/>").arg(rg)), "I ... and it is saved with its end mark");
+        QTextDocument back;
+        check(DocumentIo::load(&back, td.filePath(QStringLiteral("inh.odt")), &err) && anchoredText(back, rg) == QStringLiteral("typed"),
+              "I ... and reopens on 'typed'", err);
+    }
     QTextDocument empty;
     QTextCursor ec(&empty);
     check(!Annotations::insertComment(&ec, QStringLiteral("A"), QString(), kWhen).isEmpty() && Annotations::all(&empty).size() == 1,
@@ -507,6 +534,21 @@ void testPane(const QString &dir)
     Q_UNUSED(dir);
 }
 
+void testShortcuts()
+{
+    check(CommentsPane::insertShortcut(false) == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_M)
+              && CommentsPane::insertShortcutText(false) == QLatin1String("Ctrl+Alt+M"),
+          "K Linux / Windows: Ctrl+Alt+M");
+    check(CommentsPane::insertShortcut(true) == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_A)
+              && CommentsPane::insertShortcutText(true) == QLatin1String("Cmd+Option+A"),
+          "K macOS: Cmd+Option+A (Cmd+Option+M is Minimize All)");
+#ifdef Q_OS_MACOS
+    check(CommentsPane::insertShortcut() == CommentsPane::insertShortcut(true), "K this build uses the Mac key");
+#else
+    check(CommentsPane::insertShortcut() == CommentsPane::insertShortcut(false), "K this build uses the Linux key");
+#endif
+}
+
 void testSettings()
 {
     QSettings().clear();
@@ -541,6 +583,7 @@ int main(int argc, char **argv)
     testLibreOfficeReadsNew(tmp.path());
     testNoLeak(tmp.path());
     testSettings();
+    testShortcuts();
     testPane(tmp.path());
     QSettings().clear();
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures,

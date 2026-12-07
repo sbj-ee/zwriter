@@ -175,6 +175,48 @@ void markRange(QTextDocument *doc, int start, int end, const QString &name, bool
         return;
     }
     end = qMin(end, doc->characterCount() - 2); // last position is the document end
+    if (!point) {
+        // Text typed after a point comment inherits its format (point flag and
+        // names) without being anchored. Selecting it for a range comment makes
+        // it ordinary text first, or the range would be ignored.
+        struct Run {
+            int from;
+            int to; // inclusive
+            QTextCharFormat format;
+        };
+        QList<Run> runs;
+        for (QTextBlock cb = doc->findBlock(start); cb.isValid() && cb.position() <= end; cb = cb.next()) {
+            for (auto it = cb.begin(); !it.atEnd(); ++it) {
+                const QTextFragment frag = it.fragment();
+                const QTextCharFormat f = frag.charFormat();
+                if (!f.boolProperty(PointProperty)) {
+                    continue;
+                }
+                QTextCharFormat plain = f;
+                for (const int prop : {NamesProperty, StartProperty, EndProperty, PointProperty}) {
+                    plain.clearProperty(prop);
+                }
+                const QString text = frag.text();
+                for (int i = 0; i < text.size(); ++i) {
+                    const int pos = frag.position() + i;
+                    if (pos < start || pos > end || isPointMark(f, text.at(i))) {
+                        continue;
+                    }
+                    if (!runs.isEmpty() && runs.last().to == pos - 1 && runs.last().format == plain) {
+                        runs.last().to = pos;
+                    } else {
+                        runs.append({pos, pos, plain});
+                    }
+                }
+            }
+        }
+        for (const Run &r : runs) {
+            QTextCursor rc(doc);
+            rc.setPosition(r.from);
+            rc.setPosition(r.to + 1, QTextCursor::KeepAnchor);
+            rc.setCharFormat(r.format);
+        }
+    }
     QTextBlock b = doc->findBlock(start);
     while (b.isValid() && b.position() <= end) {
         for (auto it = b.begin(); !it.atEnd(); ++it) {

@@ -2,6 +2,7 @@
 
 #include "Theme.hpp"
 
+#include <QKeySequence>
 #include <QString>
 #include <QWidget>
 
@@ -56,6 +57,12 @@ public:
     static QString defaultAuthor();
     static QString author();
     static void setAuthor(const QString &name); // empty: back to the default
+    // Insert > Comment: Ctrl+Alt+M (Linux, Windows). On macOS Cmd+Option+M is
+    // the system's Minimize All, so the Mac gets Cmd+Option+A, Word's key.
+    static QKeySequence insertShortcut(bool mac);
+    static QKeySequence insertShortcut();
+    static QString insertShortcutText(bool mac); // "Ctrl+Alt+M" / "Cmd+Option+A"
+    static QString insertShortcutText();
     // View > Show Comments (default on): the pane and the highlight.
     static QString showSettingsKey();
     static bool loadShowSetting();

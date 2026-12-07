@@ -53,7 +53,8 @@ CommentsPane::CommentsPane(QWidget *parent)
     m_title = new QLabel(QStringLiteral("COMMENTS"), this);
     m_title->setObjectName(QStringLiteral("commentsTitle"));
     lay->addWidget(m_title);
-    m_empty = new QLabel(QStringLiteral("No comments.\n\nSelect some text and choose Insert → Comment (Ctrl+Alt+M)."),
+    m_empty = new QLabel(QStringLiteral("No comments.\n\nSelect some text and choose Insert → Comment (%1).")
+                             .arg(insertShortcutText()),
                          this);
     m_empty->setObjectName(QStringLiteral("commentsEmpty"));
     m_empty->setWordWrap(true);
@@ -396,6 +397,35 @@ void CommentsPane::setAuthor(const QString &name)
     } else {
         s.setValue(QString::fromLatin1(kAuthorKey), name.trimmed());
     }
+}
+
+QKeySequence CommentsPane::insertShortcut(bool mac)
+{
+    // Qt maps Ctrl to Cmd and Alt to Option on macOS.
+    return QKeySequence(Qt::CTRL | Qt::ALT | (mac ? Qt::Key_A : Qt::Key_M));
+}
+
+QKeySequence CommentsPane::insertShortcut()
+{
+#ifdef Q_OS_MACOS
+    return insertShortcut(true);
+#else
+    return insertShortcut(false);
+#endif
+}
+
+QString CommentsPane::insertShortcutText(bool mac)
+{
+    return mac ? QStringLiteral("Cmd+Option+A") : QStringLiteral("Ctrl+Alt+M");
+}
+
+QString CommentsPane::insertShortcutText()
+{
+#ifdef Q_OS_MACOS
+    return insertShortcutText(true);
+#else
+    return insertShortcutText(false);
+#endif
 }
 
 QString CommentsPane::showSettingsKey()

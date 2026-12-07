@@ -1276,12 +1276,14 @@ void MainWindow::buildInsertMenu()
         "Typing >= <= != -> => gives ≥ ≤ ≠ → ⇒ (not in code or monospace text); Ctrl+Z brings the typed pair back"));
     connect(m_mathReplaceAction, &QAction::toggled, this, [](bool on) { Symbols::setAutoReplaceEnabled(on); });
     // Insert > Comment (1.29.0). Ctrl+Alt+C is Code Block; Ctrl+Alt+M is
-    // Word's comment key and free here (Cmd+Option+M on macOS).
+    // Word's comment key and free here. On macOS Cmd+Option+M is Minimize All,
+    // so the Mac uses Cmd+Option+A (Word for Mac's key).
     m_insertCommentAction = m_insertMenu->addAction(QStringLiteral("&Comment"));
     m_insertCommentAction->setObjectName(QStringLiteral("insertComment"));
-    m_insertCommentAction->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_M));
+    m_insertCommentAction->setShortcut(CommentsPane::insertShortcut());
     m_insertCommentAction->setToolTip(QStringLiteral(
-        "Comment on the selected text, or at the cursor when nothing is selected (Ctrl+Alt+M)"));
+        "Comment on the selected text, or at the cursor when nothing is selected (%1)")
+                                           .arg(CommentsPane::insertShortcutText()));
     connect(m_insertCommentAction, &QAction::triggered, this, [this]() { insertComment(); });
     addAction(m_insertCommentAction);
     m_insertMenu->addSeparator();
@@ -1946,6 +1948,8 @@ void MainWindow::toggleShowComments()
     m_showComments = !m_showComments;
     CommentsPane::saveShowSetting(m_showComments);
     m_editor->setShowComments(m_showComments);
+    m_comments->rebuildNow();
+    updateCommentsVisibility();
     syncViewActions();
 }
 
