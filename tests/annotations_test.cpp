@@ -473,6 +473,13 @@ QString betweenText(const QString &xml, const QString &name)
     return mid;
 }
 
+bool startPrecedesEnd(const QString &xml, const QString &name)
+{
+    const int start = xml.indexOf(QStringLiteral("<office:annotation office:name=\"%1\"").arg(name));
+    const int end = xml.indexOf(QStringLiteral("<office:annotation-end office:name=\"%1\"/>").arg(name));
+    return start >= 0 && end > start;
+}
+
 int countOf(const QString &xml, const QString &needle)
 {
     return xml.count(needle);
@@ -654,7 +661,7 @@ void testBreaksAndCaps(const QString &dir)
               betweenText(exml, QStringLiteral("__Annotation__range1")));
     }
 
-    // text:c far beyond anything real is capped as the importer caps it.
+    // text:c far beyond anything real is capped as the importer caps it (load).
     const QString big = QStringLiteral("<text:p>x<text:s text:c=\"2147483647\"/>%1Z<office:annotation-end office:name=\"r1\"/> y</text:p>")
                             .arg(range1Ann());
     check(writeOdt(dir + QStringLiteral("/big.odt"), big, &err), "B big text:c fixture", err);
@@ -663,8 +670,50 @@ void testBreaksAndCaps(const QString &dir)
     check(anchoredText(bd, QStringLiteral("r1")) == QStringLiteral("Z"), "B load: a huge text:c does not overflow the anchor",
           anchoredText(bd, QStringLiteral("r1")));
     const QString bxml = saveTo(&bd, dir + QStringLiteral("/big-out.odt"), &err);
-    check(betweenText(bxml, QStringLiteral("r1")) == QStringLiteral("Z"), "B save: ... nor does it on save",
-          betweenText(bxml, QStringLiteral("r1")));
+    check(startPrecedesEnd(bxml, QStringLiteral("r1")) && betweenText(bxml, QStringLiteral("r1")) == QStringLiteral("Z"),
+          "B save after one huge text:c: start precedes end, mid is Z", betweenText(bxml, QStringLiteral("r1")));
+
+    // Repro: 20,000 typed spaces then a range comment on the next letter.
+    // Qt writes that run as text:c="19999" (or similar); a 10,000 cap on save
+    // would put annotation-end before the start.
+    {
+        const QString fixture = dir + QStringLiteral("/ep-in.odt");
+        if (!QFileInfo::exists(fixture)) {
+            check(writeOdt(fixture, kBody, &err), "B 20k spaces: fixture", err);
+        }
+        QTextDocument d;
+        check(DocumentIo::load(&d, fixture, &err), "B 20k spaces: loaded a comment fixture", err);
+        QTextCursor c(&d);
+        c.setPosition(0);
+        c.insertText(QString(20000, QLatin1Char(' ')));
+        const QString xml = saveTo(&d, dir + QStringLiteral("/spaces20k.odt"), &err);
+        check(xml.contains(QRegularExpression(QStringLiteral("text:c=\"[1-9][0-9]{4,}"))),
+              "B 20k spaces: Qt wrote a text:c of at least 10,000", xml.mid(xml.indexOf(QLatin1String("text:c=")), 24));
+        check(startPrecedesEnd(xml, QStringLiteral("__Annotation__range1")),
+              "B 20k typed spaces then a range: start precedes end");
+        check(betweenText(xml, QStringLiteral("__Annotation__range1")) == QStringLiteral("brown fox"),
+              "B 20k typed spaces then a range: mid is still 'brown fox'",
+              betweenText(xml, QStringLiteral("__Annotation__range1")));
+    }
+
+    // Repro: two text:c="2147483647" runs (each capped to 10,000 on load) then
+    // a range on the next letter; save must count the 20,000 loaded spaces in full.
+    {
+        const QString two = QStringLiteral("<text:p>x<text:s text:c=\"2147483647\"/><text:s text:c=\"2147483647\"/>%1Z"
+                                           "<office:annotation-end office:name=\"r1\"/> y</text:p>")
+                                .arg(range1Ann());
+        check(writeOdt(dir + QStringLiteral("/two-huge.odt"), two, &err), "B two huge text:c fixture", err);
+        QTextDocument d;
+        check(DocumentIo::load(&d, dir + QStringLiteral("/two-huge.odt"), &err), "B two huge text:c loaded", err);
+        check(anchoredText(d, QStringLiteral("r1")) == QStringLiteral("Z"),
+              "B load: two huge text:c runs cap and the comment is on Z", anchoredText(d, QStringLiteral("r1")));
+        const QString xml = saveTo(&d, dir + QStringLiteral("/two-huge-out.odt"), &err);
+        check(startPrecedesEnd(xml, QStringLiteral("r1")),
+              "B two huge text:c runs then save: start precedes end");
+        check(betweenText(xml, QStringLiteral("r1")) == QStringLiteral("Z"),
+              "B two huge text:c runs then save: mid is Z", betweenText(xml, QStringLiteral("r1")));
+    }
+
 }
 
 void testExportsAndClear(const QString &dir)

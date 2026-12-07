@@ -21,7 +21,9 @@ Keep comments in an ODT through open and save (a data-loss fix).
   the first paragraph, one end in the last), including after Enter inside the commented text or a
   paste of it; `office:name` stays unique, and if anchored text is pasted elsewhere the first
   occurrence in the document keeps the comment. Anchors after a soft line break (Shift+Enter) or a
-  tab stay on the right words. Format → Clear Formatting leaves comments alone.
+  tab stay on the right words. Format → Clear Formatting leaves comments alone. A long run of
+  spaces (Qt may write `text:c` above 10,000) does not move a comment; the 10,000 cap applies only
+  when loading, matching the importer.
 - **No stray marks.** The zero-width mark a point comment sits on is not saved as text, and it is
   left out of EPUB, print, PDF and the joined book. A zero-width space you typed yourself is text
   and is kept.

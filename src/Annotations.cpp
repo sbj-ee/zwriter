@@ -194,14 +194,33 @@ struct Pending {
     int startPos = -1;
 };
 
-// Characters a text:s run stands for: capped as the importer caps it.
-int spaceCount(const OdfXml::Node &n)
+// Characters a text:s run stands for on load: capped as the importer caps it
+// (DocumentIo.cpp, qMin(count, 10000)).
+int spaceCountForLoad(const OdfXml::Node &n)
 {
     int c = n.attribute(QStringLiteral("text:c")).toInt();
     if (c < 1) {
         c = 1;
     }
     return qMin(c, 10000);
+}
+
+// On save, count text:c as Qt wrote it. A cap of 10000 would under-count a
+// long run (Qt writes text:c="19999" for 20,000 spaces) and emit
+// annotation-end before the start. toLongLong avoids overflow on huge values.
+qint64 spaceCountAsWritten(const OdfXml::Node &n)
+{
+    bool ok = false;
+    const qint64 c = n.attribute(QStringLiteral("text:c")).toLongLong(&ok);
+    return (!ok || c < 1) ? 1 : c;
+}
+
+void addOffset(int *offset, qint64 n)
+{
+    if (!offset || n <= 0) {
+        return;
+    }
+    *offset = int(qMin(qint64(*offset) + n, qint64(std::numeric_limits<int>::max())));
 }
 
 // Qt's ODF writer puts a text:tab in front of every text:line-break; the
@@ -248,7 +267,7 @@ void walkInline(const OdfXml::Node &n, const OdfXml::Node *next, QTextDocument *
         return;
     }
     if (n.isElement(QStringLiteral("text:s"))) {
-        *offset += spaceCount(n);
+        addOffset(offset, spaceCountForLoad(n));
         return;
     }
     if (isQtTabBeforeBreak(n, next)) {
@@ -414,13 +433,13 @@ Plan planFor(const QTextDocument *doc, const QVariantMap &xmls)
     return plan;
 }
 
-int xmlAdvance(const OdfXml::Node &n, const OdfXml::Node *next)
+qint64 xmlAdvance(const OdfXml::Node &n, const OdfXml::Node *next)
 {
     if (n.kind == OdfXml::Node::Text) {
         return (n.text.contains(QLatin1Char('\n')) && n.text.trimmed().isEmpty()) ? 0 : n.text.size();
     }
     if (n.isElement(QStringLiteral("text:s"))) {
-        return spaceCount(n);
+        return spaceCountAsWritten(n);
     }
     if (isQtTabBeforeBreak(n, next)) {
         return 0; // Qt's tab before a line break is one character with it
@@ -519,9 +538,9 @@ void splice(OdfXml::Node &parent, int *offset, QList<Event> *ev, const QSet<int>
         const bool container = child.kind == OdfXml::Node::Element
             && !child.isElement(QStringLiteral("office:annotation"))
             && !child.isElement(QStringLiteral("office:annotation-end"));
-        const int adv = xmlAdvance(child, next);
+        const qint64 adv = xmlAdvance(child, next);
         if (adv > 0) {
-            *offset += adv;
+            addOffset(offset, adv);
         } else if (container && !child.children.empty() && !child.isElement(QStringLiteral("text:tab"))) {
             splice(child, offset, ev, marks);
         }
