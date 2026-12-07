@@ -290,6 +290,7 @@ void testMargins(const QString &dir)
         }
         QTextDocument plain;
         plain.setPlainText(QStringLiteral("no code here"));
+        ParagraphStyles::apply(QTextCursor(&plain), QStringLiteral("Title")); // a pre-1.27.0 named style
         const QString pPath = dir + QStringLiteral("/m-plain.odt");
         QTextDocument code;
         fill(&code);
@@ -320,6 +321,9 @@ void testMargins(const QString &dir)
               "M styles.xml still has the zwPage layout and its margins");
         check(styles.contains(QLatin1String("style:name=\"Preformatted_20_Text\"")) && styles.contains(QLatin1String("style:name=\"Source_20_Text\"")),
               "M ... and the Preformatted Text / Source Text styles");
+        const QString plainStyles = QString::fromUtf8(ZipPackage::readMember(pPath, QStringLiteral("styles.xml"), &ok));
+        check(plainStyles.contains(QLatin1String("style:name=\"Title\"")) && plainStyles.contains(QLatin1String("style:name=\"zwPage\"")),
+              "M a document with only a Title keeps the Title definition next to the page layout (released versions dropped it)");
         const QString manifest = QString::fromUtf8(ZipPackage::readMember(cPath, QStringLiteral("META-INF/manifest.xml"), &ok));
         check(manifest.contains(QLatin1String("styles.xml")) && manifest.contains(QLatin1String("meta.xml")),
               "M manifest lists styles.xml and meta.xml");
@@ -361,6 +365,80 @@ void testSpanWhitespace(const QString &dir)
     }
     check(codeText == span, "W the span is exactly the typed text, edges included",
           QString(codeText).replace(QLatin1Char('\t'), QLatin1String("<TAB>")));
+}
+
+// W2: the whitespace strip must never eat a meaningful space. Random runs of
+// words, single and multiple spaces and tabs across bold / italic / code
+// formats: the text and each character's code flag come back exactly.
+void testStripKeepsSpaces(const QString &dir)
+{
+    quint32 seed = 12345;
+    auto rnd = [&seed](int n) {
+        seed = seed * 1664525u + 1013904223u;
+        return int((seed >> 8) % quint32(n));
+    };
+    const QStringList pieces{QStringLiteral("a"), QStringLiteral("bc"), QStringLiteral(" "), QStringLiteral("  "),
+                             QStringLiteral("   "), QStringLiteral("\t"), QStringLiteral(" \t "), QStringLiteral("x y")};
+    int bad = 0;
+    QString firstBad;
+    for (int round = 0; round < 60; ++round) {
+        QTextDocument d;
+        QTextCursor c(&d);
+        const int blocks = 1 + rnd(3);
+        for (int b = 0; b < blocks; ++b) {
+            if (b > 0) {
+                c.insertBlock(QTextBlockFormat(), QTextCharFormat());
+            }
+            // Every paragraph starts with a letter: a lone leading space is dropped by the
+            // importer (ODF collapses it; unrelated to code), so it is not what this checks.
+            c.insertText(QStringLiteral("q"), QTextCharFormat());
+            const int runs = 1 + rnd(6);
+            for (int r = 0; r < runs; ++r) {
+                QTextCharFormat f;
+                switch (rnd(4)) {
+                case 0: f = ParagraphStyles::codeSpanFormat(true); break;
+                case 1: f.setFontWeight(QFont::Bold); break;
+                case 2: f.setFontItalic(true); break;
+                default: break;
+                }
+                c.insertText(pieces.at(rnd(pieces.size())) + pieces.at(rnd(pieces.size())), f);
+            }
+        }
+        const QString path = dir + QStringLiteral("/rnd.odt");
+        QString err;
+        QTextDocument back;
+        if (!DocumentIo::save(&d, path, DocumentIo::Format::Odt, &err) || !DocumentIo::load(&back, path, &err)) {
+            ++bad;
+            firstBad = err;
+            continue;
+        }
+        // The code flag of each non-blank character. Blank characters keep their text exactly
+        // but may change flag where a code span borders other text: the ODF importer lets a
+        // space at a span boundary join the neighboring run (existing behavior, cosmetic: the
+        // shading of one space), so only letters carry the flag here.
+        auto perChar = [](const QTextDocument &doc) {
+            QString s;
+            for (QTextBlock b = doc.begin(); b.isValid(); b = b.next()) {
+                for (auto it = b.begin(); !it.atEnd(); ++it) {
+                    const QString frag = it.fragment().text();
+                    const bool code = ParagraphStyles::isCodeSpan(it.fragment().charFormat());
+                    for (const QChar ch : frag) {
+                        s += ch.isSpace() ? QLatin1Char('_') : QLatin1Char(code ? '#' : '.');
+                    }
+                }
+                s += QLatin1Char('|');
+            }
+            return s;
+        };
+        if (back.toPlainText() != d.toPlainText() || perChar(back) != perChar(d)) {
+            if (bad++ == 0) {
+                auto vis = [](QString s) { return QLatin1Char('[') + s.replace(QLatin1Char('\t'), QLatin1String("<T>")).replace(QLatin1Char('\n'), QLatin1String("<N>")).replace(QLatin1Char(' '), QLatin1Char('_')) + QLatin1Char(']'); };
+                firstBad = vis(d.toPlainText()) + QStringLiteral(" != ") + vis(back.toPlainText()) + QStringLiteral(" ") + perChar(d) + QStringLiteral(" / ") + perChar(back);
+
+            }
+        }
+    }
+    check(bad == 0, "W2 60 random space/tab/format mixes round-trip exactly (text and code flags)", firstBad);
 }
 
 void testSpelling()
@@ -518,6 +596,7 @@ int main(int argc, char **argv)
     testLibreOffice(tmp.path());
     testMargins(tmp.path());
     testSpanWhitespace(tmp.path());
+    testStripKeepsSpaces(tmp.path());
     testSpelling();
     testPrint();
     testFaces();

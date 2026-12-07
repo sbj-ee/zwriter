@@ -28,12 +28,15 @@ A Code Block paragraph style and an inline Code character style (issue #51).
 - **EPUB.** Consecutive Code Block paragraphs become one `<pre><code>` (table cells too), inline
   Code is `<code>`; the stylesheet sets them monospace with `white-space: pre-wrap` and a light
   background. The test EPUB passes EPUBCheck in CI.
-- **Fix: saving no longer rewrites `styles.xml` without the named styles.** The page-layout step of
-  a save rebuilt `styles.xml` from scratch and dropped the style definitions zwriter had just
-  written (Title, Block Quote and the others, now also Preformatted Text and Source Text), so
-  LibreOffice fell back to its own look for them. The definitions are merged back; the page size,
-  the per-document margins (1.25.0), the header and footer and the `zwHeaderFooter` style are
-  untouched, and a test saves a document with non-default margins and a Code Block and checks both.
+- **Fix (affects released versions, 1.26.0 included): saving dropped the named styles from
+  `styles.xml`.** Every save from the app ran the page-layout step, which rebuilt `styles.xml`
+  from scratch and discarded the style definitions written a moment earlier for Title, Subtitle,
+  Block Quote, Caption and Bibliography. `content.xml` still named them as parents, so the text and
+  each paragraph's own indents and alignment were kept, but the style list in LibreOffice (and
+  other readers) lost the definitions and fell back to its own look. The definitions are now merged
+  back, along with the new Preformatted Text and Source Text. The page size, the per-document
+  margins (1.25.0), the header and footer and the `zwHeaderFooter` style are untouched, and a test
+  saves a document with non-default margins and a Code Block and checks both.
 - **Fix: stray indentation inside a paragraph.** The ODF writer's own pretty-printing put a
   newline and spaces before a leading `<text:s/>` in a span, so a code span that began with
   spaces gained extra whitespace in other readers. Those whitespace-only nodes are removed from
