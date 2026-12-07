@@ -24,6 +24,15 @@ Write, read and answer comments in an ODT.
   writes it; LibreOffice converts a date with an offset to UTC and drops the offset.
 - Comments never appear in print, PDF, Markdown, plain text, EPUB or the joined book.
 - **Fixed:** a range comment on text typed right after a point comment was silently ignored.
+- **Saving keeps what you typed.** Ctrl+S, Save As, Save on close, New, Open and recovery copies
+  first write the comment text box into its comment. A comment edit, reply, resolve or delete on
+  its own counts as an unsaved change. The text box is written only if you typed in it, and only
+  into the comment (and document) it was loaded from; moving through the list with the arrow keys
+  no longer carries one comment's text to another.
+- **Point and range comments coexist.** A point comment inside a range no longer cuts the range
+  short, and a range over a point comment leaves it a point comment.
+- **Hostile files.** Reply cycles and heavily duplicated reply names in a file no longer overflow
+  the stack or take exponential time.
 
 Known limitations: Undo brings back a deleted comment (and removes an inserted one) but does not
 undo editing a comment's text, resolving it, or deleting a reply (comment data sits outside the

@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSettings>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -39,6 +40,17 @@ QString shortDate(const QString &odfDate)
         d.truncate(16); // yyyy-MM-dd HH:mm
     }
     return d;
+}
+QString labelFor(const Annotations::Data &d)
+{
+    QString head = d.creator.isEmpty() ? QStringLiteral("Unknown author") : d.creator;
+    if (!d.date.isEmpty()) {
+        head += QStringLiteral(" · ") + shortDate(d.date);
+    }
+    if (d.resolved) {
+        head += QStringLiteral(" · ✓ Resolved");
+    }
+    return head + QLatin1Char('\n') + (d.text.isEmpty() ? QStringLiteral("(empty)") : d.text);
 }
 } // namespace
 
@@ -105,7 +117,16 @@ CommentsPane::CommentsPane(QWidget *parent)
     connect(m_debounce, &QTimer::timeout, this, &CommentsPane::rebuildNow);
     connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *it) { activate(it); });
     connect(m_tree, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *it) { activate(it); });
-    connect(m_tree, &QTreeWidget::currentItemChanged, this, [this]() { updateButtons(); });
+    connect(m_tree, &QTreeWidget::currentItemChanged, this, [this]() {
+        commitPending(); // typed into the box of the comment we are leaving
+        loadBox();
+        updateButtons();
+    });
+    connect(m_text, &QPlainTextEdit::textChanged, this, [this]() {
+        if (!m_loadingBox && !m_boxName.isEmpty()) {
+            m_boxDirty = true;
+        }
+    });
     m_text->installEventFilter(this);
     connect(m_save, &QPushButton::clicked, this, [this]() { editCurrent(m_text->toPlainText()); });
     connect(m_resolve, &QPushButton::clicked, this, [this]() { toggleResolvedCurrent(); });
@@ -123,19 +144,92 @@ CommentsPane::CommentsPane(QWidget *parent)
 
 bool CommentsPane::eventFilter(QObject *watched, QEvent *event)
 {
-    // Leaving the text box keeps what was typed (as Save Text would).
-    if (watched == m_text && event->type() == QEvent::FocusOut && m_editor) {
-        const QString name = currentName();
-        if (!name.isEmpty()) {
-            for (const Annotations::Data &d : Annotations::all(m_editor->document())) {
-                if (d.name == name && d.text != m_text->toPlainText()) {
-                    editCurrent(m_text->toPlainText());
-                    break;
-                }
+    // Leaving the text box keeps what was typed (as Save Text would), but only
+    // if the user typed, and only into the comment the box was loaded from.
+    if (watched == m_text && event->type() == QEvent::FocusOut) {
+        commitPending();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void CommentsPane::resetBox()
+{
+    m_loadingBox = true;
+    m_text->clear();
+    m_loadingBox = false;
+    m_boxDoc = nullptr;
+    m_boxName.clear();
+    m_boxBaseline.clear();
+    m_boxDirty = false;
+}
+
+// Fill the text box from the current item, and remember what it belongs to.
+void CommentsPane::loadBox()
+{
+    const QString name = currentName();
+    m_loadingBox = true;
+    m_boxDirty = false;
+    m_boxName.clear();
+    m_boxDoc = nullptr;
+    m_boxBaseline.clear();
+    QString text;
+    if (!name.isEmpty() && m_editor) {
+        for (const Annotations::Data &d : Annotations::all(m_editor->document())) {
+            if (d.name == name) {
+                text = d.text;
+                m_boxName = name;
+                m_boxDoc = m_editor->document();
+                m_boxBaseline = d.text;
+                m_boxGeneration = Annotations::generation(m_editor->document());
+                break;
             }
         }
     }
-    return QWidget::eventFilter(watched, event);
+    if (m_text->toPlainText() != text) {
+        m_text->setPlainText(text);
+    }
+    m_loadingBox = false;
+}
+
+bool CommentsPane::commitPending()
+{
+    if (!m_boxDirty) {
+        return false;
+    }
+    m_boxDirty = false;
+    QTextDocument *doc = m_boxDoc;
+    if (!doc || !m_editor || m_editor->document() != doc || m_boxName.isEmpty()
+        || Annotations::generation(doc) != m_boxGeneration) {
+        return false; // another document now: never write into it
+    }
+    const QString text = m_text->toPlainText();
+    for (const Annotations::Data &d : Annotations::all(doc)) {
+        if (d.name != m_boxName) {
+            continue;
+        }
+        if (d.text != m_boxBaseline || d.text == text) {
+            return false; // changed elsewhere meanwhile, or nothing new
+        }
+        if (!Annotations::setCommentText(doc, m_boxName, text)) {
+            return false;
+        }
+        m_boxBaseline = text;
+        // Refresh that entry's label in place (the list is not rebuilt here).
+        QTreeWidgetItemIterator it(m_tree);
+        while (*it) {
+            if ((*it)->data(0, NameRole).toString() == m_boxName) {
+                Annotations::Data nd = d;
+                nd.text = text;
+                (*it)->setText(0, labelFor(nd));
+                (*it)->setToolTip(0, labelFor(nd));
+                break;
+            }
+            ++it;
+        }
+        emit commentsChanged();
+        return true;
+    }
+    return false;
 }
 
 void CommentsPane::focusText()
@@ -191,21 +285,16 @@ void CommentsPane::rebuildNow()
 
 void CommentsPane::fill()
 {
+    commitPending(); // typed text is kept before the list is rebuilt
     const QString keep = currentName();
+    const int scroll = m_tree->verticalScrollBar()->value();
     m_tree->clear();
     const QList<Annotations::Data> anns =
         m_editor ? Annotations::all(m_editor->document()) : QList<Annotations::Data>();
     QTreeWidgetItem *thread = nullptr;
     QTreeWidgetItem *select = nullptr;
     for (const Annotations::Data &d : anns) {
-        QString head = d.creator.isEmpty() ? QStringLiteral("Unknown author") : d.creator;
-        if (!d.date.isEmpty()) {
-            head += QStringLiteral(" · ") + shortDate(d.date);
-        }
-        if (d.resolved) {
-            head += QStringLiteral(" · ✓ Resolved");
-        }
-        const QString label = head + QLatin1Char('\n') + (d.text.isEmpty() ? QStringLiteral("(empty)") : d.text);
+        const QString label = labelFor(d);
         QTreeWidgetItem *item = (d.isReply && thread) ? new QTreeWidgetItem(thread) : new QTreeWidgetItem(m_tree);
         if (!d.isReply) {
             thread = item;
@@ -228,6 +317,8 @@ void CommentsPane::fill()
     if (select) {
         m_tree->setCurrentItem(select);
     }
+    m_tree->verticalScrollBar()->setValue(scroll);
+    loadBox(); // the box always matches the selection after a rebuild
     updateButtons();
     emit rebuilt(int(anns.size()));
 }
@@ -271,7 +362,6 @@ void CommentsPane::activate(QTreeWidgetItem *item)
         if (d.name != name) {
             continue;
         }
-        m_text->setPlainText(d.text);
         if (d.anchorStart >= 0) {
             QTextCursor c(m_editor->document());
             c.setPosition(d.anchorStart);
@@ -310,6 +400,7 @@ void CommentsPane::afterChange(const QString &select)
             ++it;
         }
     }
+    loadBox();
     updateButtons();
     if (m_editor) {
         m_editor->viewport()->update();
@@ -360,7 +451,6 @@ bool CommentsPane::deleteCurrent()
     if (name.isEmpty() || !m_editor || !Annotations::removeComment(m_editor->document(), name)) {
         return false;
     }
-    m_text->clear();
     afterChange(QString());
     return true;
 }
@@ -381,6 +471,11 @@ QString CommentsPane::defaultAuthor()
 #endif
     const QString user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME"));
     return user.isEmpty() ? QStringLiteral("Unknown author") : user;
+}
+
+QString CommentsPane::authorSettingsKey()
+{
+    return QString::fromLatin1(kAuthorKey);
 }
 
 QString CommentsPane::author()

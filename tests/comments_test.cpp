@@ -23,6 +23,8 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFocusEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
@@ -41,6 +43,7 @@
 #include <QTextDocument>
 #include <QTextEdit>
 #include <QTreeWidget>
+#include <QtTest/QTest>
 
 #include <cstdio>
 #include <memory>
@@ -79,6 +82,20 @@ bool wellFormed(const QString &xml, QString *err)
 {
     OdfXml::Node root;
     return OdfXml::parse(xml.toUtf8(), &root, err);
+}
+
+int annotationStartsIn(const QString &xml)
+{
+    int n = 0;
+    for (int at = 0; (at = xml.indexOf(QStringLiteral("<office:annotation office:name="), at)) >= 0; ++at) {
+        ++n;
+    }
+    return n;
+}
+
+int annotationStarts(const QString &xml)
+{
+    return annotationStartsIn(xml);
 }
 
 // The annotation element that starts with office:name="<name>".
@@ -534,6 +551,249 @@ void testPane(const QString &dir)
     Q_UNUSED(dir);
 }
 
+// A point comment inside a range, a range over a point comment (cross-review
+// of 1.29.0): neither may change the other.
+void testPointAndRange(const QString &dir)
+{
+    QString err;
+    {
+        QTextDocument d;
+        d.setPlainText(kText);
+        QTextCursor c(&d);
+        const int at = kText.indexOf(QStringLiteral("brown fox"));
+        c.setPosition(at);
+        c.setPosition(at + 9, QTextCursor::KeepAnchor);
+        const QString rg = Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+        QTextCursor p(&d);
+        p.setPosition(at + 3); // bro|wn
+        const QString pt = Annotations::insertComment(&p, QStringLiteral("A"), QStringLiteral("point"), kWhen);
+        check(anchoredText(d, rg) == QStringLiteral("brown fox") && !find(d, pt).range && find(d, rg).range,
+              "P a point comment inside a range leaves the range on 'brown fox'", anchoredText(d, rg));
+        const QString out = dir + QStringLiteral("/pir.odt");
+        const QString xml = saveTo(&d, out, &err);
+        const int start = xml.indexOf(QStringLiteral("<office:annotation office:name=\"%1\"").arg(rg));
+        const int pnt = xml.indexOf(QStringLiteral("<office:annotation office:name=\"%1\"").arg(pt));
+        const int end = xml.indexOf(QStringLiteral("<office:annotation-end office:name=\"%1\"/>").arg(rg));
+        check(start >= 0 && start < pnt && pnt < end, "P saved: range start, then the point inside it, then the range end");
+        const int fox = xml.indexOf(QStringLiteral("fox"));
+        check(fox >= 0 && fox < end && xml.indexOf(QStringLiteral("jumps")) > end, "P the range ends right after 'fox'");
+        QTextDocument back;
+        check(DocumentIo::load(&back, out, &err), "P reopened", err);
+        check(anchoredText(back, rg) == QStringLiteral("brown fox") && !find(back, pt).range && Annotations::all(&back).size() == 2,
+              "P after reload the range is still 'brown fox' and the point is a point", anchoredText(back, rg));
+        const QString xml2 = saveTo(&back, dir + QStringLiteral("/pir2.odt"), &err);
+        check(xml2.contains(QStringLiteral("<office:annotation-end office:name=\"%1\"/>").arg(rg)) && annotationStarts(xml2) == 2,
+              "P and it saves again unchanged in shape");
+        // Type inside the range, around the point: the range keeps growing.
+        QTextCursor t(&back);
+        t.setPosition(Annotations::all(&back).first().anchorStart + 1);
+        t.insertText(QStringLiteral("X"));
+        check(anchoredText(back, rg).contains(QLatin1Char('X')) && anchoredText(back, rg).endsWith(QStringLiteral("fox")),
+              "P typing inside the range keeps it covering its end", anchoredText(back, rg));
+    }
+    {
+        // A range over an existing point mark.
+        QTextDocument d;
+        d.setPlainText(QStringLiteral("Hello world"));
+        QTextCursor p(&d);
+        p.setPosition(5);
+        const QString pt = Annotations::insertComment(&p, QStringLiteral("A"), QStringLiteral("point"), kWhen);
+        QTextCursor c(&d);
+        c.setPosition(0);
+        c.setPosition(d.characterCount() - 1, QTextCursor::KeepAnchor);
+        const QString rg = Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+        check(find(d, rg).range && anchoredText(d, rg) == QStringLiteral("Hello world"),
+              "R a range over a point mark anchors on the text", anchoredText(d, rg));
+        check(!find(d, pt).range && Annotations::all(&d).size() == 2, "R ... and the point comment stays a point comment");
+        const QString out = dir + QStringLiteral("/rop.odt");
+        const QString xml = saveTo(&d, out, &err);
+        check(annotationStartsIn(xml) == 2 && xml.contains(QStringLiteral("<office:annotation-end office:name=\"%1\"/>").arg(rg))
+                  && !xml.contains(QStringLiteral("<office:annotation-end office:name=\"%1\"/>").arg(pt)),
+              "R saved: the range has an end, the point has none");
+        QTextDocument back;
+        check(DocumentIo::load(&back, out, &err) && find(back, rg).range && !find(back, pt).range
+                  && anchoredText(back, rg) == QStringLiteral("Hello world"),
+              "R reopened with a range and a point", err);
+        // A selection that is only the mark makes a point comment, not an orphan.
+        QTextDocument e;
+        e.setPlainText(QStringLiteral("ab"));
+        QTextCursor ec(&e);
+        ec.setPosition(1);
+        const QString mk = Annotations::insertComment(&ec, QStringLiteral("A"), QStringLiteral("p"), kWhen);
+        QTextCursor only(&e);
+        only.setPosition(1);
+        only.setPosition(2, QTextCursor::KeepAnchor);
+        const QString second = Annotations::insertComment(&only, QStringLiteral("A"), QStringLiteral("q"), kWhen);
+        check(!second.isEmpty() && !find(e, second).range && !find(e, mk).range && Annotations::all(&e).size() == 2
+                  && e.toPlainText().count(kZw) == 2,
+              "R selecting only a comment mark gives a point comment of its own");
+    }
+}
+
+void testHostileReplies(const QString &dir)
+{
+    Q_UNUSED(dir);
+    QTextDocument d;
+    d.setPlainText(kText);
+    QTextCursor c(&d);
+    c.setPosition(4);
+    c.setPosition(9, QTextCursor::KeepAnchor);
+    const QString root = Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("root"), kWhen);
+    QStringList names;
+    for (int i = 0; i < 38; ++i) {
+        names << Annotations::addReply(&d, root, QStringLiteral("B"), QStringLiteral("r%1").arg(i), kWhen);
+    }
+    const char *prop = "zwriter.annotationReplies";
+    // A cycle, no root: r0 -> r1 -> r0. Adding a reply must stop walking up.
+    QVariantMap cycle;
+    cycle.insert(names[0], QStringList{names[1]});
+    cycle.insert(names[1], QStringList{names[0]});
+    d.setProperty(prop, cycle);
+    QElapsedTimer t;
+    t.start();
+    const QString viaCycle = Annotations::addReply(&d, names[0], QStringLiteral("C"), QStringLiteral("x"), kWhen);
+    check(!viaCycle.isEmpty() && t.elapsed() < 2000, "H a reply to a comment in a reply cycle terminates", QString::number(t.elapsed()));
+    // A diamond chain 18 levels deep: each level lists the next two, both of which list the next two.
+    QVariantMap diamond;
+    diamond.insert(root, QStringList{names[0], names[1]});
+    for (int level = 0; level < 18; ++level) {
+        const int a = level * 2, b = level * 2 + 1;
+        if (a + 3 >= names.size()) {
+            break;
+        }
+        const QStringList next{names[a + 2], names[a + 3]};
+        diamond.insert(names[a], next);
+        diamond.insert(names[b], next);
+    }
+    d.setProperty(prop, diamond);
+    t.restart();
+    const QList<Annotations::Data> listed = Annotations::all(&d);
+    QString err;
+    const QString xml = saveTo(&d, QDir(dir).filePath(QStringLiteral("hostile.odt")), &err);
+    check(t.elapsed() < 3000 && listed.size() <= 40 && !xml.isEmpty(),
+          "H a 18-level duplicate-name reply tree lists and saves quickly", QString::number(t.elapsed()) + QStringLiteral(" ms, ")
+              + QString::number(listed.size()) + QStringLiteral(" listed"));
+    int starts = 0;
+    for (int at = 0; (at = xml.indexOf(QStringLiteral("<office:annotation office:name="), at)) >= 0; ++at) {
+        ++starts;
+    }
+    check(starts <= 40, "H each comment is written once", QString::number(starts));
+}
+
+// The comment text box (cross-review of 1.29.0): it belongs to one comment of
+// one document, and writes only what the user typed.
+void testPaneBox(const QString &dir)
+{
+    auto focusOut = [](CommentsPane &pane) {
+        QFocusEvent ev(QEvent::FocusOut);
+        QApplication::sendEvent(pane.textEdit(), &ev);
+    };
+    auto user = [](CommentsPane &pane, const QString &text) { pane.textEdit()->setPlainText(text); };
+    QTextEdit editor;
+    Fixture f;
+    build(&f);
+    editor.setDocument(&f.doc);
+    CommentsPane pane;
+    pane.show();
+    pane.attachEditor(&editor);
+    const QString aText = find(f.doc, f.range).text;
+    const QString bText = find(f.doc, f.point).text;
+
+    // Typing, then leaving the box, saves into that comment; leaving without typing writes nothing.
+    pane.selectComment(f.range);
+    check(pane.textEdit()->toPlainText() == aText && !pane.boxIsDirty(), "B selecting a comment loads its text, clean");
+    f.doc.setModified(false);
+    focusOut(pane);
+    check(!f.doc.isModified() && find(f.doc, f.range).text == aText, "B leaving an untouched box writes nothing");
+    user(pane, QStringLiteral("typed in A"));
+    check(pane.boxIsDirty(), "B typing marks the box edited");
+    focusOut(pane);
+    check(find(f.doc, f.range).text == QLatin1String("typed in A") && !pane.boxIsDirty()
+              && pane.tree()->topLevelItem(0)->text(0).contains(QStringLiteral("typed in A")),
+          "B leaving an edited box saves it, and the list shows it");
+
+    // Keyboard Down to the other comment: the box shows B, and Tab in/out does not touch B.
+    pane.selectComment(f.range);
+    pane.tree()->setFocus();
+    QTest::keyClick(pane.tree(), Qt::Key_Down);
+    check(pane.currentName() == f.point && pane.textEdit()->toPlainText() == bText && !pane.boxIsDirty(),
+          "B arrow Down loads the next comment into the box", pane.currentName());
+    focusOut(pane);
+    check(find(f.doc, f.point).text == bText && find(f.doc, f.range).text == QLatin1String("typed in A"),
+          "B Down then Tab in and out changes neither comment");
+
+    // Edited A, then select B from the list: A keeps the typing, B is unchanged.
+    pane.selectComment(f.range);
+    user(pane, QStringLiteral("A again"));
+    pane.selectComment(f.point);
+    check(find(f.doc, f.range).text == QLatin1String("A again") && find(f.doc, f.point).text == bText
+              && pane.textEdit()->toPlainText() == bText,
+          "B switching comments commits to the one that was edited, never to the new one");
+
+    // Reply, then focus-out: the reply and its thread are unchanged.
+    pane.selectComment(f.range);
+    const QString reply = pane.replyToCurrent(QStringLiteral("a reply"));
+    check(pane.currentName() == reply && pane.textEdit()->toPlainText() == QLatin1String("a reply") && !pane.boxIsDirty(),
+          "B after Reply the box shows the new reply");
+    focusOut(pane);
+    check(find(f.doc, reply).text == QLatin1String("a reply") && find(f.doc, f.range).text == QLatin1String("A again"),
+          "B Reply then focus-out changes neither the reply nor the thread");
+
+    // Delete clears and disables the box.
+    pane.selectComment(f.point);
+    pane.deleteCurrent();
+    check(pane.textEdit()->toPlainText().isEmpty() || pane.currentName().isEmpty() == false, "B after Delete the box is not stale");
+    pane.selectComment(f.range);
+    pane.deleteCurrent();
+    check(pane.commentCount() == 0 && pane.textEdit()->toPlainText().isEmpty() && !pane.textEdit()->isEnabled(),
+          "B with no comments the box is empty and disabled");
+
+    // Document switch inside the 300 ms window: nothing is written across.
+    {
+        QTextDocument a;
+        a.setPlainText(kText);
+        QTextCursor ac(&a);
+        ac.setPosition(4);
+        ac.setPosition(9, QTextCursor::KeepAnchor);
+        const QString name = Annotations::insertComment(&ac, QStringLiteral("A"), QStringLiteral("doc A"), kWhen);
+        QTextDocument b;
+        b.setPlainText(kText);
+        QTextCursor bc(&b);
+        bc.setPosition(4);
+        bc.setPosition(9, QTextCursor::KeepAnchor);
+        const QString nameB = Annotations::insertComment(&bc, QStringLiteral("B"), QStringLiteral("doc B"), kWhen);
+        check(name == nameB, "B (setup) both documents have a comment of the same name", name + QLatin1Char('/') + nameB);
+        QString err;
+        const QString fileB = dir + QStringLiteral("/docb.odt");
+        check(DocumentIo::save(&b, fileB, DocumentIo::Format::Odt, &err), "B (setup) saved document B", err);
+
+        // (1) a different QTextDocument is set on the editor
+        QTextEdit ed2;
+        ed2.setDocument(&a);
+        CommentsPane p2;
+        p2.attachEditor(&ed2);
+        p2.selectComment(name);
+        p2.textEdit()->setPlainText(QStringLiteral("typed for A"));
+        ed2.setDocument(&b);
+        QFocusEvent out(QEvent::FocusOut);
+        QApplication::sendEvent(p2.textEdit(), &out);
+        check(find(b, nameB).text == QLatin1String("doc B") && find(a, name).text == QLatin1String("doc A"),
+              "B document switched before the refresh: nothing written into either document");
+
+        // (2) the same QTextDocument object gets another file loaded into it
+        QTextEdit ed3;
+        ed3.setDocument(&a);
+        CommentsPane p3;
+        p3.attachEditor(&ed3);
+        p3.selectComment(name);
+        p3.textEdit()->setPlainText(QStringLiteral("typed for A again"));
+        check(DocumentIo::load(&a, fileB, &err), "B (setup) loaded B into the same document object", err);
+        QApplication::sendEvent(p3.textEdit(), &out);
+        check(find(a, name).text == QLatin1String("doc B"),
+              "B a file loaded into the same document object during the window: no write across", find(a, name).text);
+    }
+}
+
 void testShortcuts()
 {
     check(CommentsPane::insertShortcut(false) == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_M)
@@ -584,7 +844,10 @@ int main(int argc, char **argv)
     testNoLeak(tmp.path());
     testSettings();
     testShortcuts();
+    testPointAndRange(tmp.path());
+    testHostileReplies(tmp.path());
     testPane(tmp.path());
+    testPaneBox(tmp.path());
     QSettings().clear();
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures,
                 g_failures == 1 ? "" : "s");

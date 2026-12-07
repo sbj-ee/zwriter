@@ -3,6 +3,7 @@
 #include "Theme.hpp"
 
 #include <QKeySequence>
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 
@@ -10,6 +11,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QTextDocument;
 class QTextEdit;
 class QTimer;
 class QTreeWidget;
@@ -45,6 +47,14 @@ public:
     int commentCount() const;
     // Puts the keyboard focus in the text box (after Insert > Comment).
     void focusText();
+    // Writes the text box into the comment it was loaded from, if the user
+    // changed it since. Call before saving, closing, opening and the like.
+    // Returns true when a comment was changed.
+    bool commitPending();
+    // Forgets the text box (a different document was loaded): nothing is written.
+    void resetBox();
+    bool boxIsDirty() const { return m_boxDirty; }
+    QString boxComment() const { return m_boxName; }
 
     QTreeWidget *tree() const { return m_tree; }
     QPlainTextEdit *textEdit() const { return m_text; }
@@ -54,6 +64,7 @@ public:
 
     // The author written into new comments and replies: the Preferences
     // field, else the OS user's full name, else the login name.
+    static QString authorSettingsKey(); // "comments/author"
     static QString defaultAuthor();
     static QString author();
     static void setAuthor(const QString &name); // empty: back to the default
@@ -81,6 +92,7 @@ protected:
 
 private:
     void fill();
+    void loadBox();
     void updateButtons();
     void activate(QTreeWidgetItem *item);
     void afterChange(const QString &select);
@@ -96,4 +108,11 @@ private:
     QPushButton *m_resolve = nullptr;
     QPushButton *m_delete = nullptr;
     QTimer *m_debounce = nullptr;
+    // The text box belongs to one comment of one document, as loaded.
+    QPointer<QTextDocument> m_boxDoc;
+    QString m_boxName;
+    QString m_boxBaseline; // the comment's text when the box was loaded
+    int m_boxGeneration = 0;
+    bool m_boxDirty = false;   // the user typed since it was loaded
+    bool m_loadingBox = false;
 };

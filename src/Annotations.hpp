@@ -80,6 +80,12 @@ QString addReply(QTextDocument *doc, const QString &to, const QString &author, c
 bool setCommentText(QTextDocument *doc, const QString &name, const QString &text);
 bool setResolved(QTextDocument *doc, const QString &name, bool resolved);
 bool removeComment(QTextDocument *doc, const QString &name);
+// Bumped each time comments are loaded from a file: lets a caller tell "the
+// same document" from "a document loaded into the same object".
+int generation(const QTextDocument *doc);
+// Everything that is written for the comments (text, state, anchors), as one
+// string: unequal digests mean the comments changed (for the "unsaved" check).
+QString stateDigest(const QTextDocument *doc);
 // dc:date as LibreOffice writes it: local time, no offset.
 QString odfDate(const QDateTime &when);
 

@@ -1943,6 +1943,13 @@ void MainWindow::updateCommentsVisibility()
     }
 }
 
+void MainWindow::commitCommentEdits()
+{
+    if (m_comments) {
+        m_comments->commitPending();
+    }
+}
+
 void MainWindow::toggleShowComments()
 {
     m_showComments = !m_showComments;
@@ -1987,7 +1994,7 @@ void MainWindow::showPreferences()
     auto *author = new QLineEdit(&dlg);
     author->setObjectName(QStringLiteral("prefCommentAuthor"));
     author->setPlaceholderText(CommentsPane::defaultAuthor());
-    const QString current = QSettings().value(QStringLiteral("comments/author")).toString();
+    const QString current = QSettings().value(CommentsPane::authorSettingsKey()).toString();
     author->setText(current);
     form->addRow(QStringLiteral("Comment author:"), author);
     auto *hint = new QLabel(QStringLiteral("Written into new comments and replies. Leave empty to use your account name (%1).")
@@ -2423,6 +2430,7 @@ void MainWindow::captureCleanBaseline()
 {
     const QTextDocument *doc = m_editor->document();
     m_cleanText = doc->toRawText();
+    m_cleanComments = Annotations::stateDigest(doc);
     // TXT / Markdown save the text only; ODT / RTF also keep the formatting.
     m_cleanRich = m_currentFormat != DocumentIo::Format::Txt
         && m_currentFormat != DocumentIo::Format::Markdown;
@@ -2434,6 +2442,9 @@ bool MainWindow::contentDiffersFromClean() const
     const QTextDocument *doc = m_editor->document();
     if (doc->toRawText() != m_cleanText) {
         return true;
+    }
+    if (!m_markdownMode && Annotations::stateDigest(doc) != m_cleanComments) {
+        return true; // a comment was edited, replied to, resolved, moved or deleted
     }
     return m_cleanRich && doc->toHtml() != m_cleanHtml;
 }

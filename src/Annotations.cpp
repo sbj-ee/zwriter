@@ -64,6 +64,8 @@ void storeXml(QTextDocument *doc, const QString &name, const QString &xml)
 // order, under its parent and written back after the parent's start.
 constexpr auto kRepliesProperty = "zwriter.annotationReplies"; // QVariantMap: parent -> QStringList
 
+constexpr auto kGenerationProperty = "zwriter.annotationsGeneration";
+
 QVariantMap repliesMap(const QTextDocument *doc)
 {
     return doc ? doc->property(kRepliesProperty).toMap() : QVariantMap();
@@ -80,20 +82,32 @@ void addReplyName(QTextDocument *doc, const QString &parent, const QString &name
     doc->setProperty(kRepliesProperty, map);
 }
 
-// The replies of `name` (and theirs, depth first), in order.
-QStringList replyChain(const QVariantMap &replies, const QString &name, int depth = 0)
+// The replies of `name` (and theirs, depth first), in order. One visited set
+// is shared by the whole walk, so duplicate names and cycles in a hostile file
+// cost linear time, and each name is listed once.
+constexpr int kReplyDepthLimit = 32;
+constexpr int kReplyCountLimit = 20000;
+
+void replyChainInto(const QVariantMap &replies, const QString &name, int depth, QSet<QString> *seen, QStringList *out)
 {
-    QStringList out;
-    if (depth > 32) {
-        return out;
+    if (depth > kReplyDepthLimit) {
+        return;
     }
     for (const QString &r : replies.value(name).toStringList()) {
-        if (r == name || out.contains(r)) {
+        if (out->size() >= kReplyCountLimit || seen->contains(r)) {
             continue;
         }
-        out.append(r);
-        out += replyChain(replies, r, depth + 1);
+        seen->insert(r);
+        out->append(r);
+        replyChainInto(replies, r, depth + 1, seen, out);
     }
+}
+
+QStringList replyChain(const QVariantMap &replies, const QString &name)
+{
+    QStringList out;
+    QSet<QString> seen{name};
+    replyChainInto(replies, name, 0, &seen, &out);
     return out;
 }
 
@@ -229,6 +243,9 @@ void markRange(QTextDocument *doc, int start, int end, const QString &name, bool
             const int from = qMax(fs, start);
             const int to = qMin(fe, end);
             QTextCharFormat f = frag.charFormat();
+            if (!point && f.boolProperty(PointProperty)) {
+                continue; // a range never takes over a point comment's mark
+            }
             QStringList covering = namesOf(f, NamesProperty);
             addName(&covering, name);
             QStringList starts = namesOf(f, StartProperty);
@@ -441,6 +458,18 @@ Plan planFor(const QTextDocument *doc, const QVariantMap &xmls)
         QStringList seen;
         QHash<QString, QList<QPair<int, int>>> segs;
         QHash<QString, int> markAt;
+        // Point marks and text typed after one are not part of any range, but
+        // they do not break one either (a point comment inside 'bro|wn').
+        QSet<int> marksHere;
+        QSet<int> neutral;
+        auto allIn = [](const QSet<int> &set, int from, int to) {
+            for (int q = from; q < to; ++q) {
+                if (!set.contains(q)) {
+                    return false;
+                }
+            }
+            return true;
+        };
         for (auto it = block.begin(); !it.atEnd(); ++it) {
             const QTextFragment frag = it.fragment();
             const QTextCharFormat f = frag.charFormat();
@@ -453,8 +482,11 @@ Plan planFor(const QTextDocument *doc, const QVariantMap &xmls)
                 const bool mark = isPointMark(f, frag.text().at(i));
                 if (mark) {
                     plan.marks[bi].insert(pos);
+                    marksHere.insert(pos);
+                    neutral.insert(pos);
                 }
                 if (f.boolProperty(PointProperty) && !mark) {
+                    neutral.insert(pos);
                     continue; // typed after a point comment: inherited, not anchored
                 }
                 for (const QString &name : covering) {
@@ -468,7 +500,7 @@ Plan planFor(const QTextDocument *doc, const QVariantMap &xmls)
                         continue;
                     }
                     QList<QPair<int, int>> &list = segs[name];
-                    if (!list.isEmpty() && list.last().second == pos) {
+                    if (!list.isEmpty() && (list.last().second == pos || allIn(neutral, list.last().second, pos))) {
                         list.last().second = pos + 1;
                     } else {
                         list.append({pos, pos + 1});
@@ -502,11 +534,12 @@ Plan planFor(const QTextDocument *doc, const QVariantMap &xmls)
             if (list.isEmpty()) {
                 continue;
             }
-            const bool toEnd = list.size() == 1 && list.first().second == len;
+            const bool toEnd = list.size() == 1 && (list.first().second == len || allIn(marksHere, list.first().second, len));
+            const bool fromStart = list.first().first == 0 || allIn(marksHere, 0, list.first().first);
             if (!s.started) {
                 s.started = true;
                 addStart(bi, list.first().first, name);
-            } else if (s.open && list.first().first != 0) {
+            } else if (s.open && !fromStart) {
                 addEnd(s.lastBlock, s.lastEnd, name); // a gap: the run ended in an earlier block
                 s.open = false;
                 s.closed = true;
@@ -697,6 +730,7 @@ void applyFromOdt(QTextDocument *doc, const QByteArray &contentXml)
         return;
     }
     // A fresh load: forget comments of a document this one replaced.
+    doc->setProperty(kGenerationProperty, generation(doc) + 1);
     doc->setProperty(kXmlMapProperty, QVariantMap());
     doc->setProperty(kRepliesProperty, QVariantMap());
     std::vector<const OdfXml::Node *> paras;
@@ -1097,16 +1131,44 @@ bool editXml(QTextDocument *doc, const QString &name, const std::function<void(O
 // The thread a name belongs to (itself when it is not a reply).
 QString threadOf(const QTextDocument *doc, const QString &name)
 {
+    // Walk up parent links with a visited set: a hostile file may have cycles.
     const QVariantMap replies = repliesMap(doc);
-    for (auto it = replies.cbegin(); it != replies.cend(); ++it) {
-        if (it.value().toStringList().contains(name)) {
-            return threadOf(doc, it.key());
+    QString current = name;
+    QSet<QString> seen{current};
+    while (true) {
+        QString parent;
+        for (auto it = replies.cbegin(); it != replies.cend(); ++it) {
+            if (it.value().toStringList().contains(current)) {
+                parent = it.key();
+                break;
+            }
         }
+        if (parent.isEmpty() || seen.contains(parent)) {
+            return current;
+        }
+        seen.insert(parent);
+        current = parent;
     }
-    return name;
 }
 
 } // namespace
+
+int generation(const QTextDocument *doc)
+{
+    return doc ? doc->property(kGenerationProperty).toInt() : 0;
+}
+
+QString stateDigest(const QTextDocument *doc)
+{
+    QString out;
+    for (const Data &d : all(doc)) {
+        out += QStringLiteral("%1|%2|%3|%4|%5|%6\n")
+                   .arg(d.name, d.xml, d.thread, d.isReply ? QStringLiteral("r") : QStringLiteral("t"))
+                   .arg(d.anchorStart)
+                   .arg(d.anchorEnd);
+    }
+    return out;
+}
 
 QString odfDate(const QDateTime &when)
 {
@@ -1125,7 +1187,20 @@ QString insertComment(QTextCursor *cursor, const QString &author, const QString 
     const QString name = uniqueName(doc);
     storeXml(doc, name, newAnnotationXml(name, QString(), author, when, text));
     cursor->beginEditBlock();
-    if (cursor->hasSelection() && cursor->selectionEnd() > cursor->selectionStart()) {
+    bool textSelected = false;
+    if (cursor->hasSelection()) {
+        // A selection of nothing but comment marks has no text to anchor to.
+        for (int q = cursor->selectionStart(); q < cursor->selectionEnd() && !textSelected; ++q) {
+            const QChar ch = doc->characterAt(q);
+            QTextCursor probe(doc);
+            probe.setPosition(q + 1);
+            textSelected = !isPointMark(probe.charFormat(), ch);
+        }
+        if (!textSelected) {
+            cursor->setPosition(cursor->selectionEnd());
+        }
+    }
+    if (textSelected) {
         markRange(doc, cursor->selectionStart(), cursor->selectionEnd() - 1, name, false);
     } else {
         const int mark = insertPointMark(doc, cursor->position());

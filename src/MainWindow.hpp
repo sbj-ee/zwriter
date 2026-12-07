@@ -422,6 +422,9 @@ private:
     bool findInDoc(bool forward);
     void syncViewActions();
     void updateCommentsVisibility();
+    // Writes what was typed in the comments pane into its comment (before
+    // save, recovery copy, close, new, open).
+    void commitCommentEdits();
     void saveLibrarySettings() const;
     void saveBookSettings() const;
     // What the document looked like when it was opened / last saved; a
@@ -569,6 +572,7 @@ private:
     BookSidebar *m_book = nullptr;
     QString m_cleanText;
     QString m_cleanHtml;
+    QString m_cleanComments; // Annotations::stateDigest at the clean point
     bool m_cleanRich = false;
     bool m_metaDirty = false; // header/footer or properties edited (not in the text)
     PreviewPane *m_preview = nullptr;

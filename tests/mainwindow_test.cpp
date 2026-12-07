@@ -33,6 +33,7 @@
 #include "MainWindow.hpp"
 #include "OutlineDraftDialog.hpp"
 #include <QMenu>
+#include <QPlainTextEdit>
 #include <QPageLayout>
 #include <QPageSize>
 #include <QPainter>
@@ -4558,7 +4559,7 @@ void testCommentsWindow(const QString &dir)
     {
         QSettings s;
         s.remove(CommentsPane::showSettingsKey());
-        s.remove(QStringLiteral("comments/author"));
+        s.remove(CommentsPane::authorSettingsKey());
     }
     const QString odt = dir + QStringLiteral("/comments-window.odt");
     {
@@ -4635,7 +4636,7 @@ void testCommentsWindow(const QString &dir)
     QApplication::processEvents();
     check(w2->commentsPane()->isVisible() && w2->commentsPane()->commentCount() == 2,
           "CM turning it on shows both comments", QString::number(w2->commentsPane()->commentCount()));
-    QSettings().setValue(QStringLiteral("comments/author"), QStringLiteral("Pref Author"));
+    QSettings().setValue(CommentsPane::authorSettingsKey(), QStringLiteral("Pref Author"));
     QTextCursor c2(editorOf(*w2)->document());
     c2.setPosition(0);
     editorOf(*w2)->setTextCursor(c2);
@@ -4648,8 +4649,96 @@ void testCommentsWindow(const QString &dir)
     w2->setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Discard);
     w2->close();
     delete w2;
-    QSettings().remove(QStringLiteral("comments/author"));
+    QSettings().remove(CommentsPane::authorSettingsKey());
     QSettings().remove(CommentsPane::showSettingsKey());
+}
+
+// CM2 (cross-review of 1.29.0) Ctrl+S commits the comment box; comment-only
+// edits count as unsaved changes.
+void testCommentsSave(const QString &dir)
+{
+    const QString odt = dir + QStringLiteral("/comments-save.odt");
+    {
+        QTextDocument d;
+        d.setPlainText(QStringLiteral("Alpha beta gamma."));
+        QString err;
+        check(DocumentIo::save(&d, odt, DocumentIo::Format::Odt, &err), "CM2 fixture written", err);
+    }
+    auto saveAction = [](MainWindow &w) -> QAction * {
+        for (QAction *a : w.findChildren<QAction *>()) {
+            if (a->shortcuts().contains(QKeySequence(QKeySequence::Save))) {
+                return a;
+            }
+        }
+        return nullptr;
+    };
+    auto *w = new MainWindow;
+    w->resize(1300, 800);
+    w->show();
+    QApplication::processEvents();
+    check(w->openPathForTest(odt), "CM2 opened");
+    waitMs(100);
+    QTextEdit *ed = editorOf(*w);
+    QTextCursor c(ed->document());
+    c.setPosition(6);
+    c.setPosition(10, QTextCursor::KeepAnchor);
+    ed->setTextCursor(c);
+    const QString name = w->insertComment(); // empty: the box takes the focus
+    QApplication::processEvents();
+    CommentsPane *pane = w->commentsPane();
+    check(!name.isEmpty() && pane->currentName() == name && pane->textEdit()->toPlainText().isEmpty(),
+          "CM2 Insert > Comment with no text opens an empty box for the new comment");
+    pane->textEdit()->setPlainText(QStringLiteral("Typed, never clicked away."));
+    check(pane->boxIsDirty(), "CM2 typing marks the box edited");
+    QAction *save = saveAction(*w);
+    check(save != nullptr, "CM2 found the Save action");
+    if (save) {
+        save->trigger(); // Ctrl+S
+    }
+    QApplication::processEvents();
+    check(!w->hasUnsavedChanges(), "CM2 saved: the window is clean");
+    {
+        QTextDocument back;
+        QString err;
+        check(DocumentIo::load(&back, odt, &err), "CM2 reloaded the saved file", err);
+        const auto all = Annotations::all(&back);
+        check(all.size() == 1 && all.first().text == QLatin1String("Typed, never clicked away."),
+              "CM2 Ctrl+S saved the comment body typed in the pane",
+              all.isEmpty() ? QStringLiteral("(no comment)") : all.first().text);
+    }
+
+    // Edit only the comment text in the pane: that alone is an unsaved change.
+    pane->textEdit()->setPlainText(QStringLiteral("Second edit."));
+    check(!w->hasUnsavedChanges(), "CM2 (the box is not applied until it is committed)");
+    w->setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Cancel);
+    check(!w->close() && w->isVisible(), "CM2 closing with a typed comment asks, and Cancel keeps the window");
+    check(w->hasUnsavedChanges(), "CM2 the typed comment made the window dirty");
+    w->setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Save);
+    QApplication::processEvents();
+    w->close();
+    {
+        QTextDocument back;
+        QString err;
+        check(DocumentIo::load(&back, odt, &err) && Annotations::all(&back).value(0).text == QLatin1String("Second edit."),
+              "CM2 Save on close wrote the comment typed last", Annotations::all(&back).value(0).text);
+    }
+    delete w;
+
+    // Resolve / reply alone (no text change) are unsaved changes too.
+    auto *w2 = new MainWindow;
+    w2->show();
+    QApplication::processEvents();
+    check(w2->openPathForTest(odt), "CM2 reopened");
+    waitMs(500);
+    check(!w2->hasUnsavedChanges(), "CM2 opening is clean");
+    CommentsPane *p2 = w2->commentsPane();
+    p2->selectComment(Annotations::all(editorOf(*w2)->document()).value(0).name);
+    p2->toggleResolvedCurrent();
+    QApplication::processEvents();
+    check(w2->hasUnsavedChanges(), "CM2 Resolve alone makes the document unsaved");
+    w2->setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Discard);
+    w2->close();
+    delete w2;
 }
 
 void testSettingsPersist()
@@ -5449,6 +5538,7 @@ int main(int argc, char **argv)
     PromptWatcher prompts;
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_COMMENTS")) { // quick local runs
         testCommentsWindow(dataDir.path());
+        testCommentsSave(dataDir.path());
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
         return g_failures ? 1 : 0;
     }
@@ -5633,6 +5723,7 @@ int main(int argc, char **argv)
     testRecovery(dataDir.path(), prompts);
     testSettingsPersist();
     testCommentsWindow(dataDir.path());
+    testCommentsSave(dataDir.path());
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

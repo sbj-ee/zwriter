@@ -65,6 +65,7 @@ void MainWindow::scheduleRecoveryCopy()
 
 bool MainWindow::writeRecoveryCopy()
 {
+    commitCommentEdits();
     m_recoveryIdleTimer->stop();
     m_recoveryMaxTimer->stop();
     if (!m_recovery || !m_keepRecoveryAction || !m_keepRecoveryAction->isChecked()) {
