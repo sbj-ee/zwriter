@@ -96,7 +96,7 @@ You can reorder and change level from the outline or the Edit menu (ODT and Mark
 
 - **File → Export as PDF…** (`Ctrl+Shift+E`) writes a PDF of the current document.
 - **File → Print…** (the standard Print shortcut) and **File → Print Preview…** print that document.
-- **File → Page Setup…** and **File → Page Size & Ruler Units…** set paper, orientation, margins and ruler units. New ODT documents start on US Letter; the size is stored in the `.odt`. Files that do not store a size (older files, Markdown, text) open on A4.
+- **File → Page Setup…** and **File → Page Size, Margins & Ruler Units…** set paper, orientation, margins and ruler units. The margins belong to the document: 0 to 3 in on each side (at least 2 in of text width and height stay), with presets and **Reset to defaults**. Tick **Also use these margins for new documents** to change what new documents start with (1 in at first). New ODT documents start on US Letter; the size and margins are stored in the `.odt`. Files that do not store them (older files, Markdown, text) open on A4 with the new-document margins. A margin under 0.25 in may be clipped by some printers.
 
 **The whole book** — **File → Export Book → PDF…** or **EPUB…**, and **File → Print Book…** (also in the Book sidebar). Every chapter is included in book order. A dialog offers a title page, a table of contents, and figure numbers.
 
@@ -121,7 +121,7 @@ These match the commands in zwriter's menus. On macOS use **Cmd** in place of **
 | Print… | Ctrl+P |
 | Quit | Ctrl+Q |
 
-Insert/Update Table of Contents, New Book, New Chapter, Export Book, Print Book, Print Preview, Page Setup, Page Size & Ruler Units and Properties have no shortcut.
+Insert/Update Table of Contents, New Book, New Chapter, Export Book, Print Book, Print Preview, Page Setup, Page Size, Margins & Ruler Units and Properties have no shortcut.
 
 ### Edit
 

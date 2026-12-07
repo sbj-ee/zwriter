@@ -3,6 +3,37 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.25.0] — 2026-12-06
+
+Page margins belong to the document.
+
+- **Margins are per document**, as the page size has been since 1.12.0. Before, one global margin
+  setting (`print/margin*Mm`) applied to every document and was never saved in the file. Now each
+  document has its own top, bottom, left and right margin. An `.odt` stores them in `styles.xml`
+  (`fo:margin-*` on the page layout; with a header or footer, the body starts below that band, so
+  the margin read back is the same one that was written) and reads them back on open. A file that
+  stores none (older files, LibreOffice files without margins) and every Markdown or text file open
+  with the margins new documents start with: 1 in on every side until you change them.
+- **File → Page Size, Margins & Ruler Units…** (was Page Size & Ruler Units…) has a **Margins of
+  this document** group: four boxes in the ruler's unit (0 to 3 in per side; a side is also limited
+  so at least 2 in of text width and height remain), presets (Normal, Narrow, Wide), **Reset to
+  defaults** (back to the margins new documents start with) and **Also use these margins for new
+  documents**. A margin under 0.25 in (6 mm) shows a note that some printers cannot print that close
+  to the edge. Changing margins in an `.odt` marks it modified; File → Page Setup… still edits them
+  with the printer's dialog.
+- Page, ruler, page guides, print, print preview, PDF and book export all read the document's
+  margins from one place (`MainWindow::documentMarginsMm()`), so they agree.
+- Older versions' global margins seed the new-document default, so nobody's margins change on upgrade.
+- **Print and PDF pagination** now places the text area exactly where the margins say: Qt lays
+  frame margins out on whole 1/96 in layout pixels (a 20 mm margin was 0.11 mm off); `PrintLayout`
+  rounds the margins, sizes the page to compensate and shifts the painter by the difference.
+  Pagination can shift by less than one pixel of column width. The PDF page box is still written
+  in whole points by Qt.
+- American spelling for the unit ("Centimeters") in the dialog and ruler tooltip.
+- New `margins_test` (helpers and clamping, ODT read-back in inches and millimeters, legacy files,
+  header floor, dialog, printed text area within 0.1 mm of the margins) and `testPageMargins` in
+  `mainwindow_test`.
+
 ## [1.24.1] — 2026-12-06
 
 LibreOffice opens zwriter's ODT files again; saves survive a power cut.
