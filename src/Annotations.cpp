@@ -654,6 +654,9 @@ void applyFromOdt(QTextDocument *doc, const QByteArray &contentXml)
     if (!text) {
         return;
     }
+    // A fresh load: forget comments of a document this one replaced.
+    doc->setProperty(kXmlMapProperty, QVariantMap());
+    doc->setProperty(kRepliesProperty, QVariantMap());
     std::vector<const OdfXml::Node *> paras;
     collectParagraphs(*text, &paras);
     QHash<QString, Pending> open;

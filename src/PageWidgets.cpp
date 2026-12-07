@@ -496,14 +496,25 @@ void PageTextEdit::paintCodeShading(QPainter *p, const QRectF &docClip) const
     }
 }
 
+void PageTextEdit::setShowComments(bool show)
+{
+    if (m_showComments != show) {
+        m_showComments = show;
+        viewport()->update();
+    }
+}
+
 void PageTextEdit::paintAnnotations(QPainter *p, const QRectF &docClip) const
 {
+    if (!m_showComments) {
+        return;
+    }
     Annotations::paint(p, document(), docClip, m_darkPage);
 }
 
 bool PageTextEdit::event(QEvent *event)
 {
-    if (event->type() == QEvent::ToolTip) {
+    if (event->type() == QEvent::ToolTip && m_showComments) {
         auto *he = static_cast<QHelpEvent *>(event);
         const QString tip = Annotations::tooltipText(Annotations::at(document(), cursorForPosition(he->pos()).position()));
         if (!tip.isEmpty()) {
