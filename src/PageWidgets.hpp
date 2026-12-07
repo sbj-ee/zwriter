@@ -8,6 +8,8 @@
 #include <QMarginsF>
 #include <QSizeF>
 #include <QTextEdit>
+
+#include "Annotations.hpp"
 #include <QWidget>
 
 class QTimer;
@@ -23,7 +25,8 @@ class PageTextEdit : public QTextEdit
     Q_OBJECT
 
 public:
-    using QTextEdit::QTextEdit;
+    explicit PageTextEdit(QWidget *parent = nullptr);
+    explicit PageTextEdit(const QString &text, QWidget *parent = nullptr);
 
     // Invalid (default) size = leave Qt's continuous, unpaginated layout alone.
     void setFixedPageSize(const QSizeF &size);
@@ -70,6 +73,8 @@ public:
     QString selectedComment() const { return m_selectedComment; }
     // The comment highlights the editor draws (empty when Show Comments is off).
     QList<QTextEdit::ExtraSelection> commentHighlights() const;
+    // How many times the cached comment highlights were rebuilt (tests).
+    int commentHighlightRebuilds() const { return m_highlightRebuilds; }
     // Focus mode's dimming selections. All extra selections of the editor go
     // through one combiner (applyExtraSelections): focus-mode selections plus
     // the comment highlights, so neither feature clears the other (1.29.1).
@@ -111,6 +116,7 @@ signals:
     void tableColumnsResized();
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     // Rich paste keeps structure and emphasis but drops hard-coded text and
     // background colours, which would clash with the theme (text follows it).
     void insertFromMimeData(const QMimeData *source) override;
@@ -135,8 +141,19 @@ private:
     QString m_selectedComment;
     QList<QTextEdit::ExtraSelection> m_focusSelections;
     void applyExtraSelections();
-    void syncCommentHighlights();
-    QString m_highlightSignature;
+    // 1.29.1: the comment highlights are cached. Rebuilt only when marked dirty
+    // (document contents changed, stored comment data changed, pane selection,
+    // Show Comments, theme), never while painting.
+    void markCommentHighlightsDirty();
+    void rebuildCommentHighlights();
+    void watchDocument();
+    static QEvent::Type commentHighlightsRebuildEvent();
+    bool m_highlightsDirty = false;
+    bool m_painting = false;
+    QPointer<QTextDocument> m_watchedDocument;
+    QList<Annotations::Highlight> m_cachedHighlights;          // empty when Show Comments is off
+    QList<QTextEdit::ExtraSelection> m_cachedCommentSelections; // same, as extra selections
+    int m_highlightRebuilds = 0; // test counter
     void reapplyPageSize();
     void updateInset();
     void restartCaretBlink();

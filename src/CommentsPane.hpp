@@ -34,6 +34,8 @@ public:
 
     void attachEditor(QTextEdit *editor);
     void applyTheme(const ThemeColors &colors);
+    // How many times styleInputs() ran (tests: restyling must stay bounded).
+    int styleInputsCalls() const { return m_styleInputsCalls; }
     // The comment text box and the Reply field, styled from the app theme
     // (1.29.1): for tests.
     QColor inputBackground() const;
@@ -120,6 +122,9 @@ private:
     QPushButton *m_delete = nullptr;
     QTimer *m_debounce = nullptr;
     std::optional<ThemeColors> m_theme; // last app theme (the input fields follow it)
+    bool m_stylingInputs = false;  // styleInputs() is running (no re-entry)
+    bool m_restyleQueued = false;  // a deferred styleInputs() is queued
+    int m_styleInputsCalls = 0;    // test counter
     // The text box belongs to one comment of one document, as loaded.
     QPointer<QTextDocument> m_boxDoc;
     QString m_boxName;

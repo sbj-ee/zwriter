@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QScopedValueRollback>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
@@ -285,9 +286,11 @@ void CommentsPane::applyTheme(const ThemeColors &c)
 // paints the field itself.
 void CommentsPane::styleInputs()
 {
-    if (!m_theme) {
+    ++m_styleInputsCalls;
+    if (!m_theme || m_stylingInputs) {
         return;
     }
+    const QScopedValueRollback<bool> guard(m_stylingInputs, true);
     const ThemeColors &c = *m_theme;
     for (QWidget *w : {static_cast<QWidget *>(m_text), static_cast<QWidget *>(m_reply)}) {
         QPalette pal = w->palette();
@@ -296,9 +299,14 @@ void CommentsPane::styleInputs()
             pal.setColor(g, QPalette::Text, g == QPalette::Disabled ? c.muted : c.fg);
             pal.setColor(g, QPalette::PlaceholderText, c.muted);
         }
-        w->setPalette(pal);
+        // Only when different, so restyling cannot cause another palette change.
+        if (w->palette() != pal) {
+            w->setPalette(pal);
+        }
         if (auto *plain = qobject_cast<QPlainTextEdit *>(w)) {
-            plain->viewport()->setPalette(pal);
+            if (plain->viewport()->palette() != pal) {
+                plain->viewport()->setPalette(pal);
+            }
         }
     }
     const QString css = QStringLiteral(
@@ -319,7 +327,9 @@ void CommentsPane::styleInputs()
     for (QWidget *w : {static_cast<QWidget *>(m_text), static_cast<QWidget *>(m_reply), static_cast<QWidget *>(m_save),
                        static_cast<QWidget *>(m_resolve), static_cast<QWidget *>(m_delete),
                        static_cast<QWidget *>(m_replyButton)}) {
-        w->setStyleSheet(css);
+        if (w->styleSheet() != css) {
+            w->setStyleSheet(css);
+        }
     }
 }
 
@@ -345,8 +355,16 @@ void CommentsPane::changeEvent(QEvent *event)
     // back on the fields (the platform may have replaced the palette).
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange
         || event->type() == QEvent::StyleChange || event->type() == QEvent::ThemeChange) {
-        // After Qt has passed the new palette on to the children.
-        QTimer::singleShot(0, this, [this]() { styleInputs(); });
+        // After Qt has passed the new palette on to the children. One queued
+        // call at a time, and never while styleInputs() itself is running, so a
+        // change caused by restyling cannot loop.
+        if (!m_restyleQueued && !m_stylingInputs) {
+            m_restyleQueued = true;
+            QTimer::singleShot(0, this, [this]() {
+                m_restyleQueued = false;
+                styleInputs();
+            });
+        }
     }
 }
 

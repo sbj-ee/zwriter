@@ -84,6 +84,9 @@ bool removeComment(QTextDocument *doc, const QString &name);
 // Bumped each time comments are loaded from a file: lets a caller tell "the
 // same document" from "a document loaded into the same object".
 int generation(const QTextDocument *doc);
+// Test/diagnostic counter: how many times all() ran (it reparses every
+// comment's XML). Used to check that repaints do not reparse the comments.
+qint64 allCalls();
 // Everything that is written for the comments (text, state, anchors), as one
 // string: unequal digests mean the comments changed (for the "unsaved" check).
 QString stateDigest(const QTextDocument *doc);
@@ -104,13 +107,19 @@ struct Highlight {
     QString name;   // the thread's first comment
     bool strong = false; // the comment selected in the pane
 };
+// `selected` may be a reply: its thread's range is the strong one.
 QList<Highlight> highlights(const QTextDocument *doc, const QString &selected = QString());
+// The thread a comment or reply belongs to: the thread's first comment (the
+// name itself when it is not a reply). Cycle-safe for hostile files.
+QString threadRoot(const QTextDocument *doc, const QString &name);
 // Paints a line under the anchored range of `selected` (the comment selected in
 // the pane), on top of the text, so it stays visible when clicking the comment
 // also selects its text in the page (the text selection would cover a
 // background). Painted only.
+// `highlights` is the list from highlights() (the editor's cache), so painting
+// does not parse the comments again.
 void paintSelectedUnderline(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme,
-                            const QString &selected);
+                            const QList<Highlight> &highlights);
 QColor rangeShade(bool darkTheme, bool strong);
 
 } // namespace Annotations

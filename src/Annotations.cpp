@@ -51,11 +51,14 @@ QVariantMap xmlMap(const QTextDocument *doc)
     return doc ? doc->property(kXmlMapProperty).toMap() : QVariantMap();
 }
 
+void bumpGeneration(QTextDocument *doc);
+
 void storeXml(QTextDocument *doc, const QString &name, const QString &xml)
 {
     QVariantMap map = xmlMap(doc);
     map.insert(name, xml);
     doc->setProperty(kXmlMapProperty, map);
+    bumpGeneration(doc);
 }
 
 // Replies (1.29.0): LibreOffice writes a reply as its own office:annotation
@@ -65,6 +68,13 @@ void storeXml(QTextDocument *doc, const QString &name, const QString &xml)
 constexpr auto kRepliesProperty = "zwriter.annotationReplies"; // QVariantMap: parent -> QStringList
 
 constexpr auto kGenerationProperty = "zwriter.annotationsGeneration";
+
+// Counts changes to the stored comment data (text, replies, a fresh load), so
+// the editor can rebuild its cached comment highlights only when needed.
+void bumpGeneration(QTextDocument *doc)
+{
+    doc->setProperty(kGenerationProperty, doc->property(kGenerationProperty).toInt() + 1);
+}
 
 QVariantMap repliesMap(const QTextDocument *doc)
 {
@@ -80,6 +90,7 @@ void addReplyName(QTextDocument *doc, const QString &parent, const QString &name
     }
     map.insert(parent, list);
     doc->setProperty(kRepliesProperty, map);
+    bumpGeneration(doc);
 }
 
 // The replies of `name` (and theirs, depth first), in order. One visited set
@@ -836,8 +847,11 @@ Data dataFor(const QVariantMap &xmls, const QString &name)
 }
 } // namespace
 
+qint64 g_allCalls = 0;
+
 QList<Data> all(const QTextDocument *doc)
 {
+    ++g_allCalls;
     QList<Data> out;
     if (!doc) {
         return out;
@@ -1158,6 +1172,16 @@ int generation(const QTextDocument *doc)
     return doc ? doc->property(kGenerationProperty).toInt() : 0;
 }
 
+qint64 allCalls()
+{
+    return g_allCalls;
+}
+
+QString threadRoot(const QTextDocument *doc, const QString &name)
+{
+    return threadOf(doc, name);
+}
+
 QString stateDigest(const QTextDocument *doc)
 {
     QString out;
@@ -1250,6 +1274,7 @@ bool removeComment(QTextDocument *doc, const QString &name)
         if (list.removeAll(name) > 0) {
             it.value() = list;
             doc->setProperty(kRepliesProperty, replies);
+            bumpGeneration(doc);
             doc->setModified(true);
             return true;
         }
@@ -1339,6 +1364,7 @@ QList<Highlight> highlights(const QTextDocument *doc, const QString &selected)
     if (!doc) {
         return out;
     }
+    const QString selectedRoot = selected.isEmpty() ? QString() : threadOf(doc, selected);
     QSet<QString> seen;
     QList<Highlight> strong;
     for (const Data &d : all(doc)) {
@@ -1350,7 +1376,7 @@ QList<Highlight> highlights(const QTextDocument *doc, const QString &selected)
         h.start = d.anchorStart;
         h.end = qMin(d.anchorEnd, doc->characterCount() - 1);
         h.name = d.name;
-        h.strong = !selected.isEmpty() && d.name == selected;
+        h.strong = !selectedRoot.isEmpty() && d.name == selectedRoot;
         (h.strong ? strong : out).append(h);
     }
     out += strong; // the selected range on top
@@ -1358,9 +1384,9 @@ QList<Highlight> highlights(const QTextDocument *doc, const QString &selected)
 }
 
 void paintSelectedUnderline(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme,
-                            const QString &selected)
+                            const QList<Highlight> &highlights)
 {
-    if (!p || !doc || selected.isEmpty()) {
+    if (!p || !doc) {
         return;
     }
     QAbstractTextDocumentLayout *layout = doc->documentLayout();
@@ -1368,7 +1394,7 @@ void paintSelectedUnderline(QPainter *p, const QTextDocument *doc, const QRectF 
         return;
     }
     const QColor color = darkTheme ? QColor(255, 196, 60) : QColor(214, 140, 0);
-    for (const Highlight &h : highlights(doc, selected)) {
+    for (const Highlight &h : highlights) {
         if (!h.strong) {
             continue;
         }
