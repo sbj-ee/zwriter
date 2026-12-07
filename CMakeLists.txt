@@ -17,7 +17,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.24.1 LANGUAGES CXX)
+project(zwriter VERSION 1.25.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -526,6 +526,25 @@ if(ZWRITER_BUILD_TESTS)
   target_link_libraries(atomic_save_test PRIVATE Qt6::Gui)
   add_test(NAME atomic_save COMMAND atomic_save_test)
   set_tests_properties(atomic_save PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  # Per-document margins (1.25.0): helpers, clamping, the ODT read-back, the
+  # dialog and the print/PDF geometry.
+  add_executable(margins_test
+    tests/margins_test.cpp
+    src/DocumentIo.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/DocumentMeta.cpp
+    src/PrintLayout.cpp
+    src/PageSetup.cpp
+    src/PageSettingsDialog.cpp
+  )
+  target_include_directories(margins_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
+  target_link_libraries(margins_test PRIVATE Qt6::Widgets Qt6::PrintSupport)
+  add_test(NAME margins COMMAND margins_test)
+  set_tests_properties(margins PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_STYLE_OVERRIDE=Fusion")
 
   add_executable(odt_package_test
     tests/odt_package_test.cpp

@@ -84,7 +84,7 @@ QPageSize sizeFromMm(const QSizeF &sheetMm);
 
 // Ruler geometry, in document pixels at 96 dpi.
 struct RulerScale {
-    qreal pxPerUnit;  // one inch or one centimetre
+    qreal pxPerUnit;  // one inch or one centimeter
     int ticksPerUnit; // 8 (1/8 in) or 2 (0.5 cm)
     int midTick;      // tick index drawn longer (4 = 1/2 in), 0 = none
     qreal snapPx;     // drag snap: 1/16 in or 0.25 cm

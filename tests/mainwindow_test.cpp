@@ -2782,7 +2782,7 @@ void testPageSizeAndUnits(const QString &root)
               QStringLiteral("%1x%2").arg(mb2.width()).arg(mb2.height()));
 
         // Settings dialog.
-        PageSettingsDialog dlg(PageSetup::Unit::Inch, QPageSize(QPageSize::Letter), QPageSize::Letter, &w);
+        PageSettingsDialog dlg(PageSetup::Unit::Inch, QPageSize(QPageSize::Letter), QPageSize::Letter, PageSetup::factoryMarginsMm(), PageSetup::factoryMarginsMm(), false, &w);
         check(dlg.unit() == PageSetup::Unit::Inch && dlg.documentSize().id() == QPageSize::Letter
                   && dlg.newDocumentSize() == QPageSize::Letter, "P dialog shows current values");
         dlg.unitCombo()->setCurrentIndex(1);
@@ -2796,7 +2796,7 @@ void testPageSizeAndUnits(const QString &root)
             dlg.grab().save(shots + QStringLiteral("/settings-dialog.png"));
         }
         dlg.close();
-        PageSettingsDialog custom(PageSetup::Unit::Inch, PageSetup::sizeFromMm(QSizeF(100, 150)), QPageSize::A4, &w);
+        PageSettingsDialog custom(PageSetup::Unit::Inch, PageSetup::sizeFromMm(QSizeF(100, 150)), QPageSize::A4, PageSetup::factoryMarginsMm(), PageSetup::factoryMarginsMm(), false, &w);
         check(custom.documentSize().id() == QPageSize::Custom
                   && qAbs(custom.documentSize().size(QPageSize::Millimeter).width() - 100) < 0.5,
               "P dialog keeps a custom size");
