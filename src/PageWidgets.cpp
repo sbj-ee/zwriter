@@ -501,7 +501,8 @@ void PageTextEdit::watchDocument()
         // through Undo/Redo).
         connect(doc, &QTextDocument::contentsChange, this, [this](int, int, int) { markCommentHighlightsDirty(); });
         // Stored comment data (comment XML, replies) lives in document
-        // properties; every change bumps Annotations::generation().
+        // properties; every change bumps Annotations::revision(). A fresh load
+        // bumps generation(); its contents changes are seen above.
         doc->installEventFilter(this);
     }
     markCommentHighlightsDirty();
@@ -511,7 +512,7 @@ bool PageTextEdit::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_watchedDocument && event->type() == QEvent::DynamicPropertyChange) {
         const QByteArray name = static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName();
-        if (name == QByteArrayLiteral("zwriter.annotationsGeneration")) {
+        if (name == QByteArrayLiteral("zwriter.annotationsRevision")) {
             markCommentHighlightsDirty();
         }
     }

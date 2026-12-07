@@ -84,6 +84,10 @@ bool removeComment(QTextDocument *doc, const QString &name);
 // Bumped each time comments are loaded from a file: lets a caller tell "the
 // same document" from "a document loaded into the same object".
 int generation(const QTextDocument *doc);
+// Changes whenever the stored comment data changes (comment added, edited,
+// replied to, resolved, deleted) and on a fresh load. For caches of painted
+// comment highlights.
+int revision(const QTextDocument *doc);
 // Test/diagnostic counter: how many times all() ran (it reparses every
 // comment's XML). Used to check that repaints do not reparse the comments.
 qint64 allCalls();
