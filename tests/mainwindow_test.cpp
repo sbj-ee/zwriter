@@ -2931,6 +2931,9 @@ void testPageMargins(const QString &root)
         check(!w.hasUnsavedChanges(), "M saved again: no '*'");
         const QString pdf = root + QStringLiteral("/margins.pdf");
         check(w.exportPdfTo(pdf), "M export a PDF with the margins");
+        const QSizeF mb = pdfMediaBoxPt(pdf);
+        check(qAbs(mb.width() - 612) < 2 && qAbs(mb.height() - 792) < 2, "M the PDF keeps the Letter page size",
+              QStringLiteral("%1x%2").arg(mb.width()).arg(mb.height()));
 
         // Oversized margins are limited to the sheet.
         w.changeDocumentMargins(QMarginsF(500, 500, 500, 500));

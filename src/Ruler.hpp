@@ -1,7 +1,7 @@
 #pragma once
 
 // View → Ruler (off by default): a strip above the page showing the current
-// paragraph's indents in inches or centimeters (PageSetup::rulerUnit(), labelled
+// paragraph's indents in inches or centimeters (PageSetup::rulerUnit(), labeled
 // "in" / "cm" at the left end; 1.12.0). Drag the top marker (first line), the
 // bottom-left marker (left indent) or the right marker (right indent).
 

@@ -130,10 +130,10 @@ PageSettingsDialog::PageSettingsDialog(PageSetup::Unit unit, const QPageSize &cu
     m_warning->setWordWrap(true);
     grid->addWidget(m_warning, 4, 0, 1, 4);
 
-    auto *note = new QLabel(QStringLiteral("The page size and margins are saved in each .odt file. Documents that "
-                                           "do not store them (older files, Markdown, text) open on A4 with the "
-                                           "margins new documents start with. Orientation stays in "
-                                           "File > Page Setup…"),
+    auto *note = new QLabel(QStringLiteral("The page size and margins are saved in each .odt file. A file that does "
+                                           "not store a size (older files, Markdown, text) opens on A4. A file that "
+                                           "stores a size but no margins keeps that size and takes the margins new "
+                                           "documents start with. Orientation stays in File > Page Setup…"),
                             this);
     note->setWordWrap(true);
     note->setEnabled(false);

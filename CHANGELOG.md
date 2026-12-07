@@ -23,7 +23,9 @@ Page margins belong to the document.
   with the printer's dialog.
 - Page, ruler, page guides, print, print preview, PDF and book export all read the document's
   margins from one place (`MainWindow::documentMarginsMm()`), so they agree.
-- Older versions' global margins seed the new-document default, so nobody's margins change on upgrade.
+- New documents seed their margins from the old global keys (`print/margin*Mm`). Existing
+  `.odt` files open with the `fo:margin-*` they stored at their last save, which may differ
+  from the current global setting if that changed later.
 - **Print and PDF pagination** now places the text area exactly where the margins say: Qt lays
   frame margins out on whole 1/96 in layout pixels (a 20 mm margin was 0.11 mm off); `PrintLayout`
   rounds the margins, sizes the page to compensate and shifts the painter by the difference.

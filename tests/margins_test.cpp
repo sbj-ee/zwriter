@@ -309,14 +309,21 @@ void testDialog()
         }
     }
     {
-        // Landscape swaps the sheet.
-        PageSettingsDialog dlg(Unit::Inch, QPageSize(QPageSize::A4), QPageSize::A4, QMarginsF(25.4, 25.4, 25.4, 25.4),
-                               PageSetup::factoryMarginsMm(), true);
-        check(near(dlg.leftSpin()->maximum(), 3.0) && near(dlg.topSpin()->maximum(), 3.0), "C24 landscape dialog builds");
-        dlg.leftSpin()->setValue(3.0);
-        dlg.rightSpin()->setValue(3.0);
-        check(near(dlg.marginsMm().left(), 76.2) && near(dlg.marginsMm().right(), 76.2),
-              "C25 landscape A4 (297 mm wide) allows 3 in on both sides", show(dlg.marginsMm()));
+        // Landscape swaps the sheet. A5 is 148 × 210 mm: the short side cannot
+        // hold 3 in + 3 in (152.4 mm) and still leave 2 in of text; the long
+        // side can. Portrait and landscape therefore disagree on the same
+        // 3 in left and right, which proves the swap (A4's short side can
+        // hold both, so it would not).
+        const QMarginsF wide(76.2, 25.4, 76.2, 25.4);
+        PageSettingsDialog portrait(Unit::Inch, QPageSize(QPageSize::A5), QPageSize::A5, wide,
+                                    PageSetup::factoryMarginsMm(), false);
+        check(portrait.marginsMm().left() + portrait.marginsMm().right()
+                  <= 148 - PageSetup::kMinTextAreaMm + 0.01,
+              "C24 portrait A5 cannot take 3 in on both sides (148 mm wide)", show(portrait.marginsMm()));
+        PageSettingsDialog landscape(Unit::Inch, QPageSize(QPageSize::A5), QPageSize::A5, wide,
+                                     PageSetup::factoryMarginsMm(), true);
+        check(near(landscape.marginsMm().left(), 76.2) && near(landscape.marginsMm().right(), 76.2),
+              "C25 landscape A5 (210 mm wide) allows 3 in on both sides", show(landscape.marginsMm()));
     }
 }
 
