@@ -527,6 +527,25 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME atomic_save COMMAND atomic_save_test)
   set_tests_properties(atomic_save PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # Per-document margins (1.25.0): helpers, clamping, the ODT read-back, the
+  # dialog and the print/PDF geometry.
+  add_executable(margins_test
+    tests/margins_test.cpp
+    src/DocumentIo.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/DocumentMeta.cpp
+    src/PrintLayout.cpp
+    src/PageSetup.cpp
+    src/PageSettingsDialog.cpp
+  )
+  target_include_directories(margins_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
+  target_link_libraries(margins_test PRIVATE Qt6::Widgets Qt6::PrintSupport)
+  add_test(NAME margins COMMAND margins_test)
+  set_tests_properties(margins PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_STYLE_OVERRIDE=Fusion")
+
   add_executable(odt_package_test
     tests/odt_package_test.cpp
     src/DocumentIo.cpp

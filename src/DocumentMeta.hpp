@@ -57,6 +57,13 @@ bool writeToOdt(const QString &odtPath, const DocumentMeta &meta, QString *error
 // False when the file has no usable page size (then the caller uses A4).
 bool readPageSizeFromOdt(const QString &odtPath, QSizeF *sheetMm, bool *landscape = nullptr);
 bool parsePageSizeXml(const QByteArray &stylesXml, QSizeF *sheetMm, bool *landscape = nullptr);
+// The page margins (mm; left, top, right, bottom) the package's styles.xml
+// stores (1.25.0): fo:margin-* on the page layout, plus the header / footer
+// band when there is one (the body starts below it). Sides the file does not
+// give come from `fallbackMm`. False when it gives none (then the caller
+// uses the document defaults).
+bool readPageMarginsFromOdt(const QString &odtPath, QMarginsF *marginsMm, const QMarginsF &fallbackMm);
+bool parsePageMarginsXml(const QByteArray &stylesXml, QMarginsF *marginsMm, const QMarginsF &fallbackMm);
 // "21cm", "8.5in", "215.9mm", "612pt" -> mm; < 0 when unparsable.
 qreal odfLengthToMm(const QString &length);
 // Pieces of the package, exposed for the regression tests.

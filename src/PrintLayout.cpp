@@ -40,17 +40,50 @@ QTextDocument *copyForPrint(const QTextDocument &src)
     return doc;
 }
 
-void preparePages(QTextDocument *doc, const Page &page)
+namespace {
+// Qt lays a frame's margins out on whole layout pixels (1/96 in): a 20 mm
+// margin (75.59 px) becomes 76 px, which would move a printed text edge by up
+// to 0.13 mm. So the document gets the whole-pixel margins Qt will use, and a
+// page size that makes the text area exactly what the margins say (the
+// rounding error moves into the page size); paintDocument() shifts the page
+// by the left / top error so the edges land where the margins are.
+struct PageMetrics {
+    qreal left, top, right, bottom; // margins Qt lays out with (whole px)
+    qreal shiftX, shiftY;           // exact margin minus the whole-px margin
+    QSizeF pagePx;                  // the page the document paginates on
+};
+
+PageMetrics pageMetrics(const Page &page)
 {
     const qreal ldpi = layoutDpi();
-    auto mmToLayout = [ldpi](qreal mm) { return mm * ldpi / 25.4; };
+    auto px = [ldpi](qreal mm) { return mm * ldpi / 25.4; };
+    const qreal l = px(page.marginsMm.left());
+    const qreal t = px(page.marginsMm.top());
+    const qreal r = px(page.marginsMm.right());
+    const qreal b = px(page.marginsMm.bottom());
+    PageMetrics m;
+    m.left = qRound(l);
+    m.top = qRound(t);
+    m.right = qRound(r);
+    m.bottom = qRound(b);
+    m.shiftX = l - m.left;
+    m.shiftY = t - m.top;
+    m.pagePx = QSizeF(px(page.sheetMm.width()) - l - r + m.left + m.right,
+                      px(page.sheetMm.height()) - t - b + m.top + m.bottom);
+    return m;
+}
+} // namespace
+
+void preparePages(QTextDocument *doc, const Page &page)
+{
+    const PageMetrics m = pageMetrics(page);
     doc->setDocumentMargin(0);
-    doc->setPageSize(QSizeF(mmToLayout(page.sheetMm.width()), mmToLayout(page.sheetMm.height())));
+    doc->setPageSize(m.pagePx);
     QTextFrameFormat fmt = doc->rootFrame()->frameFormat();
-    fmt.setLeftMargin(mmToLayout(page.marginsMm.left()));
-    fmt.setRightMargin(mmToLayout(page.marginsMm.right()));
-    fmt.setTopMargin(mmToLayout(page.marginsMm.top()));
-    fmt.setBottomMargin(mmToLayout(page.marginsMm.bottom()));
+    fmt.setLeftMargin(m.left);
+    fmt.setRightMargin(m.right);
+    fmt.setTopMargin(m.top);
+    fmt.setBottomMargin(m.bottom);
     doc->rootFrame()->setFrameFormat(fmt);
 }
 
@@ -93,7 +126,9 @@ int paintDocument(const QTextDocument &src, QPainter *painter, const Page &page,
     doc->setUndoRedoEnabled(false);
 
     preparePages(doc.data(), page);
+    const PageMetrics metrics = pageMetrics(page);
     const QSizeF pageLayoutPx = doc->pageSize();
+    const QSizeF sheetLayoutPx(page.sheetMm.width() * ldpi / 25.4, page.sheetMm.height() * ldpi / 25.4);
 
     int pages = qMax(1, doc->pageCount());
     if (maxPages > 0) {
@@ -111,8 +146,8 @@ int paintDocument(const QTextDocument &src, QPainter *painter, const Page &page,
         painter->save();
         painter->scale(sx, sy);
         const QRectF view(0, i * pageLayoutPx.height(), pageLayoutPx.width(), pageLayoutPx.height());
-        painter->setClipRect(QRectF(QPointF(0, 0), pageLayoutPx));
-        painter->translate(0, -view.top());
+        painter->setClipRect(QRectF(QPointF(0, 0), sheetLayoutPx));
+        painter->translate(metrics.shiftX, metrics.shiftY - view.top());
         doc->drawContents(painter, view);
         painter->restore();
         if (overlay) {

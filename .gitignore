@@ -1,5 +1,6 @@
 # CMake / build
 build/
+bld/
 build-*/
 cmake-build-*/
 CMakeCache.txt

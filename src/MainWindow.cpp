@@ -167,11 +167,12 @@ MainWindow::MainWindow(QWidget *parent)
     }
 
     m_printer = new QPrinter(QPrinter::HighResolution);
-    m_printer->setPageMargins(QMarginsF(25.4, 25.4, 25.4, 25.4), QPageLayout::Millimeter);
     loadPrinterSettings();
     // The untitled document at startup is a new document: US Letter unless
-    // the user picked another size for new documents (1.12.0).
+    // the user picked another size for new documents (1.12.0), with the
+    // margins new documents start with (1.25.0).
     setDocumentPageSize(QPageSize(PageSetup::newDocumentSizeId()), false);
+    resetDocumentMargins();
 
     auto *central = new QWidget(this);
     auto *layout = new QVBoxLayout(central);
@@ -660,17 +661,13 @@ void MainWindow::loadPrinterSettings()
     }
     QSettings s;
     // The page size is per document since 1.12.0 (PageSetup.hpp); the old
-    // print/pageSize* keys are no longer read. Orientation and margins stay here.
+    // print/pageSize* keys are no longer read. Orientation stays here; the
+    // margins are per document since 1.25.0 (PageSetup::defaultMarginsMm() reads
+    // the old print/margin*Mm keys as the starting default).
 
     const int orientVal = s.value(QStringLiteral("print/orientation"),
                                   static_cast<int>(QPageLayout::Portrait)).toInt();
     m_printer->setPageOrientation(static_cast<QPageLayout::Orientation>(orientVal));
-
-    const qreal ml = s.value(QStringLiteral("print/marginLeftMm"), 25.4).toDouble();
-    const qreal mt = s.value(QStringLiteral("print/marginTopMm"), 25.4).toDouble();
-    const qreal mr = s.value(QStringLiteral("print/marginRightMm"), 25.4).toDouble();
-    const qreal mb = s.value(QStringLiteral("print/marginBottomMm"), 25.4).toDouble();
-    m_printer->setPageMargins(QMarginsF(ml, mt, mr, mb), QPageLayout::Millimeter);
 }
 
 void MainWindow::savePrinterSettings() const
@@ -681,11 +678,6 @@ void MainWindow::savePrinterSettings() const
     QSettings s;
     const QPageLayout layout = m_printer->pageLayout();
     s.setValue(QStringLiteral("print/orientation"), static_cast<int>(layout.orientation()));
-    const QMarginsF m = layout.margins(QPageLayout::Millimeter);
-    s.setValue(QStringLiteral("print/marginLeftMm"), m.left());
-    s.setValue(QStringLiteral("print/marginTopMm"), m.top());
-    s.setValue(QStringLiteral("print/marginRightMm"), m.right());
-    s.setValue(QStringLiteral("print/marginBottomMm"), m.bottom());
 }
 
 void MainWindow::buildFileMenu()
@@ -808,7 +800,7 @@ void MainWindow::buildFileMenu()
     auto *pageAct = m_fileMenu->addAction(QStringLiteral("Page Set&up…"));
     connect(pageAct, &QAction::triggered, this, &MainWindow::filePageSetup);
 
-    auto *sizeAct = m_fileMenu->addAction(QStringLiteral("Page Si&ze && Ruler Units…"));
+    auto *sizeAct = m_fileMenu->addAction(QStringLiteral("Page Si&ze, Margins && Ruler Units…"));
     sizeAct->setObjectName(QStringLiteral("filePageSizeUnits"));
     connect(sizeAct, &QAction::triggered, this, &MainWindow::filePageSizeAndUnits);
 

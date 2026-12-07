@@ -33,7 +33,7 @@ Ruler::Ruler(QTextEdit *editor, QWidget *parent)
 void Ruler::setUnit(PageSetup::Unit unit)
 {
     m_unit = unit;
-    setToolTip(QStringLiteral("Ruler in %1 (change in File > Page Size && Ruler Units…). Drag the top "
+    setToolTip(QStringLiteral("Ruler in %1 (change in File > Page Size, Margins && Ruler Units…). Drag the top "
                               "marker for the first line, the bottom-left one for the left indent, the "
                               "right one for the right indent")
                    .arg(PageSetup::unitName(unit).toLower()));
@@ -107,7 +107,7 @@ void Ruler::paintEvent(QPaintEvent *)
     small.setPointSizeF(qMax(6.0, small.pointSizeF() - 3));
     p.setFont(small);
     // Ticks every 1/8 in (longer at 1/2 in), or every 0.5 cm; numbers every
-    // whole inch / centimetre, from the text column's left edge.
+    // whole inch / centimeter, from the text column's left edge.
     const PageSetup::RulerScale sc = PageSetup::rulerScale(m_unit);
     const qreal tickPx = sc.pxPerUnit / sc.ticksPerUnit;
     const int mid = height() / 2;

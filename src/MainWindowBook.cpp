@@ -396,7 +396,7 @@ QList<BookToc::Entry> MainWindow::bookTocEntries() const
     QList<BookToc::Entry> list = BookToc::entries(m_book->book(), 2, m_currentPath);
     BookExport::Options options = m_bookExportOptions;
     options.pagesOnly = true;
-    const QPageLayout layout = m_printer ? m_printer->pageLayout() : QPageLayout();
+    const QPageLayout layout = documentPageLayout();
     PrintLayout::Page page;
     page.sheetMm = PrintLayout::sheetSizeMm(layout);
     page.marginsMm = layout.margins(QPageLayout::Millimeter);
@@ -560,7 +560,7 @@ int MainWindow::printBookTo(QPrinter *printer, const BookExport::Options &option
     if (!printer || !m_book || !m_book->hasBook()) {
         return 0;
     }
-    const QPageLayout layout = printer->pageLayout();
+    const QPageLayout layout = layoutFor(printer);
     PrintLayout::Page page;
     page.sheetMm = PrintLayout::sheetSizeMm(layout);
     page.marginsMm = layout.margins(QPageLayout::Millimeter);
@@ -569,7 +569,7 @@ int MainWindow::printBookTo(QPrinter *printer, const BookExport::Options &option
         statusBar()->showMessage(QStringLiteral("No chapter of the book could be read."), 5000);
         return 0;
     }
-    const int pages = BookExport::paint(*r.doc, printer, options);
+    const int pages = BookExport::paint(*r.doc, printer, options, &m_marginsMm);
     statusBar()->showMessage(QStringLiteral("Printed %1 pages%2").arg(pages).arg(
                                  r.skipped.isEmpty() ? QString()
                                                      : QStringLiteral(" (skipped: %1)").arg(r.skipped.join(QStringLiteral(", ")))),
@@ -584,7 +584,7 @@ bool MainWindow::exportBookPdfTo(const QString &path, const BookExport::Options 
     }
     QString err;
     int n = 0;
-    const bool ok = BookExport::writePdf(m_book->book(), options, m_printer->pageLayout(),
+    const bool ok = BookExport::writePdf(m_book->book(), options, documentPageLayout(),
                                          m_editor->document()->defaultFont(), path, &n, &err);
     if (ok) {
         rememberBookExportDir(path);

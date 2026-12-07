@@ -397,6 +397,114 @@ bool parsePageSizeXml(const QByteArray &stylesXml, QSizeF *sheetMm, bool *landsc
     return false;
 }
 
+bool parsePageMarginsXml(const QByteArray &stylesXml, QMarginsF *marginsMm, const QMarginsF &fallbackMm)
+{
+    // The same page layout parsePageSizeXml() picks: the first with a size.
+    // A header (footer) sits inside the ODF page margin, so the body starts at
+    // margin + header min-height + header margin-bottom (footer: the same
+    // below); that sum is the margin zwriter works with (buildStylesXml()
+    // splits it the other way round).
+    struct Layout {
+        bool sized = false;
+        qreal left = -1, top = -1, right = -1, bottom = -1;
+        qreal headerHeight = 0, headerGap = 0, footerHeight = 0, footerGap = 0;
+    };
+    Layout cur;
+    Layout chosen;
+    bool haveChosen = false;
+    bool inHeaderStyle = false;
+    bool inFooterStyle = false;
+    bool sawHeader = false;
+    bool sawFooter = false;
+    auto length = [](const QXmlStreamAttributes &a, const char *name) {
+        const QString v = a.value(QLatin1String(name)).toString();
+        return v.isEmpty() ? -1.0 : odfLengthToMm(v);
+    };
+
+    QXmlStreamReader r(stylesXml);
+    while (!r.atEnd()) {
+        r.readNext();
+        const QStringView name = r.name();
+        if (r.isStartElement()) {
+            const QXmlStreamAttributes a = r.attributes();
+            if (name == QLatin1String("page-layout")) {
+                cur = Layout();
+            } else if (name == QLatin1String("page-layout-properties")) {
+                const qreal w = odfLengthToMm(a.value(QLatin1String("fo:page-width")).toString());
+                const qreal h = odfLengthToMm(a.value(QLatin1String("fo:page-height")).toString());
+                cur.sized = w >= 20.0 && h >= 20.0 && w <= 2000.0 && h <= 2000.0;
+                const qreal all = length(a, "fo:margin");
+                cur.left = length(a, "fo:margin-left");
+                cur.top = length(a, "fo:margin-top");
+                cur.right = length(a, "fo:margin-right");
+                cur.bottom = length(a, "fo:margin-bottom");
+                for (qreal *side : {&cur.left, &cur.top, &cur.right, &cur.bottom}) {
+                    if (*side < 0) {
+                        *side = all; // the shorthand, or still "not stored"
+                    }
+                }
+            } else if (name == QLatin1String("header-style")) {
+                inHeaderStyle = true;
+            } else if (name == QLatin1String("footer-style")) {
+                inFooterStyle = true;
+            } else if (name == QLatin1String("header-footer-properties") && (inHeaderStyle || inFooterStyle)) {
+                const qreal height = qMax(0.0, length(a, "fo:min-height"));
+                const qreal all = length(a, "fo:margin");
+                qreal gap = length(a, inHeaderStyle ? "fo:margin-bottom" : "fo:margin-top");
+                if (gap < 0) {
+                    gap = all;
+                }
+                (inHeaderStyle ? cur.headerHeight : cur.footerHeight) = height;
+                (inHeaderStyle ? cur.headerGap : cur.footerGap) = qMax(0.0, gap);
+            } else if (name == QLatin1String("header")) {
+                sawHeader = true;
+            } else if (name == QLatin1String("footer")) {
+                sawFooter = true;
+            }
+        } else if (r.isEndElement()) {
+            if (name == QLatin1String("header-style")) {
+                inHeaderStyle = false;
+            } else if (name == QLatin1String("footer-style")) {
+                inFooterStyle = false;
+            } else if (name == QLatin1String("page-layout") && cur.sized && !haveChosen) {
+                chosen = cur;
+                haveChosen = true;
+            }
+        }
+    }
+    if (!haveChosen) {
+        return false;
+    }
+    const bool any = chosen.left >= 0 || chosen.top >= 0 || chosen.right >= 0 || chosen.bottom >= 0;
+    if (!any) {
+        return false;
+    }
+    // The master page (which has the header / footer elements) follows the
+    // layouts, so sawHeader / sawFooter are final here.
+    qreal top = chosen.top;
+    qreal bottom = chosen.bottom;
+    if (top >= 0 && sawHeader) {
+        top += chosen.headerHeight + chosen.headerGap;
+    }
+    if (bottom >= 0 && sawFooter) {
+        bottom += chosen.footerHeight + chosen.footerGap;
+    }
+    if (marginsMm) {
+        *marginsMm = QMarginsF(chosen.left >= 0 ? chosen.left : fallbackMm.left(),
+                               top >= 0 ? top : fallbackMm.top(),
+                               chosen.right >= 0 ? chosen.right : fallbackMm.right(),
+                               bottom >= 0 ? bottom : fallbackMm.bottom());
+    }
+    return true;
+}
+
+bool readPageMarginsFromOdt(const QString &odtPath, QMarginsF *marginsMm, const QMarginsF &fallbackMm)
+{
+    bool ok = false;
+    const QByteArray xml = ZipPackage::readMember(odtPath, QStringLiteral("styles.xml"), &ok);
+    return ok && parsePageMarginsXml(xml, marginsMm, fallbackMm);
+}
+
 bool readPageSizeFromOdt(const QString &odtPath, QSizeF *sheetMm, bool *landscape)
 {
     bool ok = false;
