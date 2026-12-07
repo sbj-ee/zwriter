@@ -1,0 +1,743 @@
+#include "Annotations.hpp"
+#include "OdfXml.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <QAbstractTextDocumentLayout>
+#include <QHash>
+#include <QHelpEvent>
+#include <QPainter>
+#include <QSet>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextEdit>
+#include <QTextFragment>
+#include <QTextLayout>
+#include <QToolTip>
+#include <QVariantMap>
+
+namespace Annotations {
+namespace {
+
+constexpr auto kXmlMapProperty = "zwriter.annotations"; // QVariantMap: name -> xml
+constexpr auto kDcNs = "http://purl.org/dc/elements/1.1/";
+constexpr auto kLoextNs = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
+
+QStringList namesOf(const QTextCharFormat &f, int property)
+{
+    return f.property(property).toStringList();
+}
+
+void addName(QStringList *list, const QString &name)
+{
+    if (!name.isEmpty() && !list->contains(name)) {
+        list->append(name);
+    }
+}
+
+QVariantMap xmlMap(const QTextDocument *doc)
+{
+    return doc ? doc->property(kXmlMapProperty).toMap() : QVariantMap();
+}
+
+void storeXml(QTextDocument *doc, const QString &name, const QString &xml)
+{
+    QVariantMap map = xmlMap(doc);
+    map.insert(name, xml);
+    doc->setProperty(kXmlMapProperty, map);
+}
+
+QString bodyOf(const OdfXml::Node &ann)
+{
+    QStringList parts;
+    auto walk = [&](auto &&self, const OdfXml::Node &n) -> void {
+        if (n.isElement(QStringLiteral("text:p")) || n.isElement(QStringLiteral("text:h"))) {
+            const QString t = n.innerText().trimmed();
+            if (!t.isEmpty()) {
+                parts.append(t);
+            }
+            return;
+        }
+        for (const OdfXml::Node &c : n.children) {
+            if (c.kind == OdfXml::Node::Element) {
+                self(self, c);
+            }
+        }
+    };
+    walk(walk, ann);
+    return parts.join(QLatin1Char('\n'));
+}
+
+Data dataFromNode(const OdfXml::Node &ann, int *generated)
+{
+    Data d;
+    d.name = ann.attribute(QStringLiteral("office:name"));
+    if (d.name.isEmpty()) {
+        d.name = QStringLiteral("__Annotation__zwriter_%1").arg(++*generated);
+    }
+    if (const OdfXml::Node *c = const_cast<OdfXml::Node &>(ann).child(QStringLiteral("dc:creator"))) {
+        d.creator = c->innerText();
+    }
+    if (const OdfXml::Node *c = const_cast<OdfXml::Node &>(ann).child(QStringLiteral("dc:date"))) {
+        d.date = c->innerText();
+    }
+    d.text = bodyOf(ann);
+    d.xml = OdfXml::serializeNode(ann);
+    // A name stored on a nameless element must go back out so a later
+    // annotation-end (or a round trip) can find it.
+    if (!ann.hasAttribute(QStringLiteral("office:name")) && !d.xml.contains(QStringLiteral("office:name="))) {
+        d.xml.replace(QStringLiteral("<office:annotation"),
+                      QStringLiteral("<office:annotation office:name=\"%1\"").arg(d.name));
+    }
+    return d;
+}
+
+void collectParagraphs(const OdfXml::Node &n, std::vector<const OdfXml::Node *> *out)
+{
+    if (n.isElement(QStringLiteral("office:annotation"))
+        || n.isElement(QStringLiteral("office:annotation-end"))) {
+        return;
+    }
+    if (n.isElement(QStringLiteral("text:p")) || n.isElement(QStringLiteral("text:h"))) {
+        out->push_back(&n);
+        return;
+    }
+    for (const OdfXml::Node &c : n.children) {
+        if (c.kind == OdfXml::Node::Element) {
+            collectParagraphs(c, out);
+        }
+    }
+}
+
+const OdfXml::Node *officeText(const OdfXml::Node &root)
+{
+    const OdfXml::Node *body = const_cast<OdfXml::Node &>(root).child(QStringLiteral("office:body"));
+    if (!body) {
+        return nullptr;
+    }
+    return const_cast<OdfXml::Node *>(body)->child(QStringLiteral("office:text"));
+}
+
+// Merge a name onto every character in [start, end] inclusive (document positions).
+void markRange(QTextDocument *doc, int start, int end, const QString &name, bool point)
+{
+    if (start < 0 || end < start || start >= doc->characterCount() - 1) {
+        return;
+    }
+    end = qMin(end, doc->characterCount() - 2); // last position is the document end
+    QTextBlock b = doc->findBlock(start);
+    while (b.isValid() && b.position() <= end) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            const int fs = frag.position();
+            const int fe = fs + frag.length() - 1;
+            if (fe < start || fs > end) {
+                continue;
+            }
+            const int from = qMax(fs, start);
+            const int to = qMin(fe, end);
+            QTextCharFormat f = frag.charFormat();
+            QStringList covering = namesOf(f, NamesProperty);
+            addName(&covering, name);
+            QStringList starts = namesOf(f, StartProperty);
+            QStringList ends = namesOf(f, EndProperty);
+            if (from == start) {
+                addName(&starts, name);
+            }
+            if (to == end) {
+                addName(&ends, name);
+            }
+            QTextCharFormat delta;
+            delta.setProperty(NamesProperty, covering);
+            if (!starts.isEmpty()) {
+                delta.setProperty(StartProperty, starts);
+            }
+            if (!ends.isEmpty()) {
+                delta.setProperty(EndProperty, ends);
+            }
+            if (point) {
+                delta.setProperty(PointProperty, true);
+            }
+            QTextCursor c(doc);
+            c.setPosition(from);
+            c.setPosition(to + 1, QTextCursor::KeepAnchor);
+            c.mergeCharFormat(delta);
+        }
+        b = b.next();
+    }
+}
+
+int insertPointMark(QTextDocument *doc, int pos)
+{
+    pos = qBound(0, pos, qMax(0, doc->characterCount() - 1));
+    QTextCursor c(doc);
+    c.setPosition(pos);
+    QTextCharFormat f;
+    f.setProperty(PointProperty, true);
+    c.insertText(QString(QChar(kPointMark)), f);
+    return pos;
+}
+
+// Walk one XML paragraph's inline content, reporting annotations and how many
+// document characters it should correspond to (after the load-time skip).
+struct Pending {
+    Data data;
+    int startPos = -1;
+};
+
+void walkInline(const OdfXml::Node &n, QTextDocument *doc, const QTextBlock &block, int *offset,
+                QHash<QString, Pending> *open, int *generated)
+{
+    if (n.kind == OdfXml::Node::Text) {
+        *offset += n.text.size();
+        return;
+    }
+    if (n.kind != OdfXml::Node::Element) {
+        return;
+    }
+    if (n.isElement(QStringLiteral("office:annotation"))) {
+        Data d = dataFromNode(n, generated);
+        storeXml(doc, d.name, d.xml);
+        Pending p;
+        p.data = d;
+        p.startPos = block.position() + *offset;
+        open->insert(d.name, p);
+        return; // the comment body is not in the document text
+    }
+    if (n.isElement(QStringLiteral("office:annotation-end"))) {
+        const QString name = n.attribute(QStringLiteral("office:name"));
+        auto it = open->find(name);
+        if (it != open->end()) {
+            const int endPos = block.position() + *offset - 1;
+            it->data.range = true;
+            if (endPos >= it->startPos) {
+                markRange(doc, it->startPos, endPos, name, false);
+            } else {
+                // Empty range: treat as a point comment at the cursor.
+                const int mark = insertPointMark(doc, it->startPos);
+                markRange(doc, mark, mark, name, true);
+            }
+            open->erase(it);
+        }
+        return;
+    }
+    if (n.isElement(QStringLiteral("text:s"))) {
+        int c = n.attribute(QStringLiteral("text:c")).toInt();
+        if (c < 1) {
+            c = 1;
+        }
+        *offset += c;
+        return;
+    }
+    if (n.isElement(QStringLiteral("text:tab")) || n.isElement(QStringLiteral("text:line-break"))
+        || n.isElement(QStringLiteral("draw:frame")) || n.isElement(QStringLiteral("draw:image"))) {
+        *offset += 1;
+        return;
+    }
+    if (n.isElement(QStringLiteral("text:soft-page-break")) || n.isElement(QStringLiteral("text:bookmark"))
+        || n.isElement(QStringLiteral("text:bookmark-start")) || n.isElement(QStringLiteral("text:bookmark-end"))
+        || n.isElement(QStringLiteral("text:reference-mark")) || n.isElement(QStringLiteral("text:reference-mark-start"))
+        || n.isElement(QStringLiteral("text:reference-mark-end"))) {
+        return;
+    }
+    for (const OdfXml::Node &c : n.children) {
+        walkInline(c, doc, block, offset, open, generated);
+    }
+}
+
+struct Surviving {
+    QString name;
+    QString xml;
+    int start = -1; // in-block cursor (0 = before first character)
+    int end = -1;   // exclusive
+    bool point = false;
+};
+
+QList<Surviving> survivingIn(const QTextBlock &block, const QVariantMap &xmls)
+{
+    QHash<QString, Surviving> found;
+    const int base = block.position();
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment frag = it.fragment();
+        const QTextCharFormat f = frag.charFormat();
+        const QStringList covering = namesOf(f, NamesProperty);
+        if (covering.isEmpty() && !f.hasProperty(PointProperty)) {
+            continue;
+        }
+        for (int i = 0; i < frag.length(); ++i) {
+            const int pos = frag.position() + i - base;
+            const QChar ch = frag.text().at(i);
+            const bool point = isPointMark(f, ch);
+            for (const QString &name : covering) {
+                Surviving &s = found[name];
+                s.name = name;
+                s.xml = xmls.value(name).toString();
+                if (s.start < 0) {
+                    s.start = pos;
+                }
+                s.end = pos + 1;
+                s.point = s.point || point;
+            }
+        }
+    }
+    return found.values();
+}
+
+int xmlAdvance(const OdfXml::Node &n)
+{
+    if (n.kind == OdfXml::Node::Text) {
+        return n.text.size();
+    }
+    if (n.isElement(QStringLiteral("text:s"))) {
+        int c = n.attribute(QStringLiteral("text:c")).toInt();
+        return c < 1 ? 1 : c;
+    }
+    if (n.isElement(QStringLiteral("text:tab")) || n.isElement(QStringLiteral("text:line-break"))
+        || n.isElement(QStringLiteral("draw:frame")) || n.isElement(QStringLiteral("draw:image"))) {
+        return 1;
+    }
+    return 0;
+}
+
+// Rebuild children, splicing insertions at document offsets and dropping
+// point-mark zero-width spaces so they are not saved as text.
+void splice(OdfXml::Node &parent, int *offset, int blockLen, const QList<Surviving> &anns)
+{
+    auto flushAt = [&](int pos, std::vector<OdfXml::Node> *out) {
+        for (const Surviving &s : anns) {
+            if (s.start == pos) {
+                std::vector<OdfXml::Node> nodes;
+                if (!s.xml.isEmpty() && OdfXml::parseFragment(s.xml, &nodes) && !nodes.empty()) {
+                    out->push_back(std::move(nodes.front()));
+                }
+            }
+            if (!s.point && s.end == pos) {
+                out->push_back(OdfXml::Node::element(QStringLiteral("office:annotation-end"),
+                                                     {{QStringLiteral("office:name"), s.name}}));
+            }
+        }
+    };
+
+    std::vector<OdfXml::Node> out;
+    std::vector<OdfXml::Node> old = std::move(parent.children);
+    bool first = true;
+    for (OdfXml::Node &child : old) {
+        if (first) {
+            flushAt(*offset, &out);
+            first = false;
+        }
+        if (child.kind == OdfXml::Node::Text) {
+            const QString t = child.text;
+            QString piece;
+            for (int i = 0; i < t.size(); ++i) {
+                // Insertions at this character go before it (already flushed
+                // at the start of this character).
+                const bool drop = (t.at(i) == QChar(kPointMark));
+                // A point mark is still a document character; insertions at
+                // this offset were flushed, then we skip writing the mark.
+                if (!drop) {
+                    piece += t.at(i);
+                }
+                *offset += 1;
+                if (i + 1 < t.size()) {
+                    if (!piece.isEmpty() && /* insertions before next char */ true) {
+                        // Flush pending insertions that sit between characters
+                        // by checking the next offset before adding more text.
+                        bool needSplit = false;
+                        for (const Surviving &s : anns) {
+                            if (s.start == *offset || (!s.point && s.end == *offset)) {
+                                needSplit = true;
+                                break;
+                            }
+                        }
+                        if (needSplit) {
+                            if (!piece.isEmpty()) {
+                                out.push_back(OdfXml::Node::textNode(piece));
+                                piece.clear();
+                            }
+                            flushAt(*offset, &out);
+                        }
+                    }
+                }
+            }
+            if (!piece.isEmpty()) {
+                out.push_back(OdfXml::Node::textNode(piece));
+            }
+            flushAt(*offset, &out);
+            continue;
+        }
+        if (child.kind == OdfXml::Node::Element
+            && (child.isElement(QStringLiteral("text:span")) || child.isElement(QStringLiteral("text:a"))
+                || child.isElement(QStringLiteral("text:ruby")))) {
+            splice(child, offset, blockLen, anns);
+            out.push_back(std::move(child));
+            flushAt(*offset, &out);
+            continue;
+        }
+        const int adv = xmlAdvance(child);
+        if (adv > 0) {
+            *offset += adv;
+        } else if (child.kind == OdfXml::Node::Element && !child.children.empty()
+                   && !child.isElement(QStringLiteral("office:annotation"))
+                   && !child.isElement(QStringLiteral("office:annotation-end"))) {
+            splice(child, offset, blockLen, anns);
+        }
+        out.push_back(std::move(child));
+        flushAt(*offset, &out);
+    }
+    if (old.empty()) {
+        flushAt(*offset, &out);
+    }
+    // Any leftover insertions at the end of the paragraph (point comment
+    // after the last character, or a range that ends there).
+    if (*offset < blockLen) {
+        *offset = blockLen;
+        flushAt(*offset, &out);
+    }
+    parent.children = std::move(out);
+}
+
+void ensureNamespaces(OdfXml::Node &root)
+{
+    if (!root.hasAttribute(QStringLiteral("xmlns:dc"))) {
+        root.setAttribute(QStringLiteral("xmlns:dc"), QString::fromUtf8(kDcNs));
+    }
+    if (!root.hasAttribute(QStringLiteral("xmlns:loext"))) {
+        root.setAttribute(QStringLiteral("xmlns:loext"), QString::fromUtf8(kLoextNs));
+    }
+}
+
+QList<OdfXml::Node *> paragraphNodes(OdfXml::Node &n, QList<OdfXml::Node *> *out)
+{
+    if (n.isElement(QStringLiteral("office:annotation"))
+        || n.isElement(QStringLiteral("office:annotation-end"))) {
+        return *out;
+    }
+    if (n.isElement(QStringLiteral("text:p")) || n.isElement(QStringLiteral("text:h"))) {
+        out->append(&n);
+        return *out;
+    }
+    for (OdfXml::Node &c : n.children) {
+        if (c.kind == OdfXml::Node::Element) {
+            paragraphNodes(c, out);
+        }
+    }
+    return *out;
+}
+
+} // namespace
+
+void applyFromOdt(QTextDocument *doc, const QByteArray &contentXml)
+{
+    if (!doc || contentXml.isEmpty()) {
+        return;
+    }
+    OdfXml::Node root;
+    if (!OdfXml::parse(contentXml, &root)) {
+        return;
+    }
+    const OdfXml::Node *text = officeText(root);
+    if (!text) {
+        return;
+    }
+    std::vector<const OdfXml::Node *> paras;
+    collectParagraphs(*text, &paras);
+    QHash<QString, Pending> open;
+    int generated = 0;
+    QTextBlock block = doc->begin();
+    for (const OdfXml::Node *p : paras) {
+        if (!block.isValid()) {
+            break;
+        }
+        int offset = 0;
+        for (const OdfXml::Node &c : p->children) {
+            walkInline(c, doc, block, &offset, &open, &generated);
+        }
+        block = block.next();
+    }
+    // Point comments (no annotation-end) and anything left open at EOF.
+    // Insert marks from the end so earlier positions stay valid.
+    QList<Pending> leftover = open.values();
+    std::sort(leftover.begin(), leftover.end(),
+              [](const Pending &a, const Pending &b) { return a.startPos > b.startPos; });
+    for (const Pending &p : leftover) {
+        int mark = p.startPos;
+        // If the comment sits at or past the end of its paragraph, or on no
+        // character, give it a point mark of its own.
+        const QTextBlock b = doc->findBlock(qBound(0, mark, qMax(0, doc->characterCount() - 2)));
+        if (!b.isValid() || mark >= b.position() + b.length() - 1) {
+            mark = insertPointMark(doc, qMin(mark, qMax(0, doc->characterCount() - 1)));
+        } else {
+            // Still a point comment: keep it off the neighbouring letter.
+            mark = insertPointMark(doc, mark);
+        }
+        markRange(doc, mark, mark, p.data.name, true);
+    }
+}
+
+bool present(const QTextDocument *doc)
+{
+    if (!doc) {
+        return false;
+    }
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            if (it.fragment().charFormat().hasProperty(NamesProperty)
+                || it.fragment().charFormat().hasProperty(PointProperty)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void insertIntoOdt(OdfXml::Node &root, const QTextDocument *doc)
+{
+    if (!doc || !present(doc)) {
+        return;
+    }
+    ensureNamespaces(root);
+    OdfXml::Node *text = nullptr;
+    if (OdfXml::Node *body = root.child(QStringLiteral("office:body"))) {
+        text = body->child(QStringLiteral("office:text"));
+    }
+    if (!text) {
+        return;
+    }
+    QList<OdfXml::Node *> paras;
+    paragraphNodes(*text, &paras);
+    const QVariantMap xmls = xmlMap(doc);
+    QTextBlock block = doc->begin();
+    for (OdfXml::Node *p : paras) {
+        if (!block.isValid() || !p) {
+            break;
+        }
+        const QList<Surviving> anns = survivingIn(block, xmls);
+        if (!anns.isEmpty()) {
+            for (const Surviving &s : anns) {
+                std::fprintf(stderr, "ANN %s point=%d start=%d end=%d xml=%d blockLen=%d text=[%s]\n",
+                             qPrintable(s.name), int(s.point), s.start, s.end, int(s.xml.size()),
+                             int(block.text().size()), qPrintable(block.text()));
+            }
+            int offset = 0;
+            splice(*p, &offset, block.text().size(), anns);
+            std::fprintf(stderr, "  after splice offset=%d\n", offset);
+        }
+        block = block.next();
+    }
+}
+
+QList<Data> all(const QTextDocument *doc)
+{
+    QList<Data> out;
+    if (!doc) {
+        return out;
+    }
+    const QVariantMap xmls = xmlMap(doc);
+    QSet<QString> seen;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            for (const QString &name : namesOf(it.fragment().charFormat(), NamesProperty)) {
+                if (!seen.contains(name)) {
+                    seen.insert(name);
+                    Data d;
+                    d.name = name;
+                    d.xml = xmls.value(name).toString();
+                    if (!d.xml.isEmpty()) {
+                        std::vector<OdfXml::Node> nodes;
+                        if (OdfXml::parseFragment(d.xml, &nodes) && !nodes.empty()) {
+                            int gen = 0;
+                            d = dataFromNode(nodes.front(), &gen);
+                            d.name = name;
+                        }
+                    }
+                    d.range = !it.fragment().charFormat().boolProperty(PointProperty);
+                    out.append(d);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+QList<Data> at(const QTextDocument *doc, int position)
+{
+    QList<Data> out;
+    if (!doc || position < 0) {
+        return out;
+    }
+    const int pos = qMin(position, qMax(0, doc->characterCount() - 1));
+    const QTextBlock block = doc->findBlock(pos);
+    QStringList names;
+    if (block.isValid()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment f = it.fragment();
+            const int from = f.position();
+            if (pos >= from && pos < from + f.length()) {
+                names = namesOf(f.charFormat(), NamesProperty);
+                break;
+            }
+        }
+        // A position on the block's implicit paragraph separator inherits the
+        // last fragment's names (a point mark often sits at the end).
+        if (names.isEmpty() && !block.begin().atEnd()) {
+            auto it = block.begin();
+            QTextFragment last;
+            for (; !it.atEnd(); ++it) {
+                last = it.fragment();
+            }
+            if (pos >= last.position() + last.length()) {
+                names = namesOf(last.charFormat(), NamesProperty);
+            }
+        }
+    }
+    if (names.isEmpty()) {
+        return out;
+    }
+    const QList<Data> everything = all(doc);
+    for (const Data &d : everything) {
+        if (names.contains(d.name)) {
+            out.append(d);
+        }
+    }
+    return out;
+}
+
+QString tooltipText(const QList<Data> &anns)
+{
+    QStringList lines;
+    for (const Data &d : anns) {
+        QString head = d.creator;
+        if (!d.date.isEmpty()) {
+            QString day = d.date;
+            const int t = day.indexOf(QLatin1Char('T'));
+            if (t > 0) {
+                day = day.left(t);
+            }
+            head = head.isEmpty() ? day : (head + QStringLiteral(", ") + day);
+        }
+        QString line = head;
+        if (!d.text.isEmpty()) {
+            line = line.isEmpty() ? d.text : (line + QStringLiteral(": ") + d.text);
+        }
+        if (!line.isEmpty()) {
+            lines.append(line);
+        }
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+bool isPointMark(const QTextCharFormat &format, QChar ch)
+{
+    return ch == QChar(kPointMark) && format.boolProperty(PointProperty);
+}
+
+QString stripMarks(const QString &text)
+{
+    QString out = text;
+    out.remove(QChar(kPointMark));
+    return out;
+}
+
+QString plainTextWithoutComments(const QTextDocument *doc)
+{
+    if (!doc) {
+        return QString();
+    }
+    QString out;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (!out.isEmpty()) {
+            out += QLatin1Char('\n');
+        }
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            const QTextCharFormat f = frag.charFormat();
+            for (const QChar ch : frag.text()) {
+                if (!isPointMark(f, ch) && ch != QChar::ObjectReplacementCharacter && ch != QChar(0xFDD0)
+                    && ch != QChar(0xFDD1)) {
+                    out += ch;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+QColor rangeShade(bool darkTheme)
+{
+    return darkTheme ? QColor(255, 216, 80, 70) : QColor(255, 228, 120, 130);
+}
+
+void paint(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme)
+{
+    if (!p || !doc || !present(doc)) {
+        return;
+    }
+    QAbstractTextDocumentLayout *layout = doc->documentLayout();
+    if (!layout) {
+        return;
+    }
+    const QColor shade = rangeShade(darkTheme);
+    const QColor mark = darkTheme ? QColor(255, 200, 60) : QColor(220, 150, 20);
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        const QRectF br = layout->blockBoundingRect(b);
+        if (!br.intersects(docClip)) {
+            continue;
+        }
+        QTextLayout *tl = b.layout();
+        if (!tl) {
+            continue;
+        }
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            const QTextCharFormat f = frag.charFormat();
+            if (!f.hasProperty(NamesProperty) && !f.hasProperty(PointProperty)) {
+                continue;
+            }
+            for (int i = 0; i < frag.length(); ++i) {
+                const int pos = frag.position() + i;
+                const int rel = pos - b.position();
+                const QTextLine line = tl->lineForTextPosition(rel);
+                if (!line.isValid()) {
+                    continue;
+                }
+                const qreal x1 = line.cursorToX(rel);
+                const qreal x2 = line.cursorToX(rel + 1);
+                const QRectF r(br.left() + qMin(x1, x2), br.top() + line.y(),
+                               qMax(qAbs(x2 - x1), 2.0), line.height());
+                const QChar ch = frag.text().at(i);
+                if (isPointMark(f, ch)) {
+                    // A small flag in the top-right of the mark's position.
+                    QPolygonF tri;
+                    const qreal cx = r.left() + 1.0;
+                    const qreal cy = r.top() + 2.0;
+                    tri << QPointF(cx, cy) << QPointF(cx + 5.0, cy + 2.5) << QPointF(cx, cy + 5.0);
+                    p->setBrush(mark);
+                    p->setPen(Qt::NoPen);
+                    p->drawPolygon(tri);
+                } else {
+                    p->fillRect(r, shade);
+                }
+            }
+        }
+    }
+}
+
+bool handleToolTip(QTextEdit *editor, const QPoint &viewportPos, QWidget *tipParent)
+{
+    if (!editor || !editor->document()) {
+        return false;
+    }
+    const QTextCursor c = editor->cursorForPosition(viewportPos);
+    const QList<Data> anns = at(editor->document(), c.position());
+    const QString tip = tooltipText(anns);
+    if (tip.isEmpty()) {
+        QToolTip::hideText();
+        return false;
+    }
+    QToolTip::showText(editor->mapToGlobal(viewportPos), tip, tipParent ? tipParent : editor);
+    return true;
+}
+
+} // namespace Annotations

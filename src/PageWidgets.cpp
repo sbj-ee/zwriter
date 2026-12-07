@@ -1,4 +1,5 @@
 #include "PageWidgets.hpp"
+#include "Annotations.hpp"
 #include <cmath>
 #include <QTextLayout>
 #include "DocumentIo.hpp"
@@ -24,6 +25,7 @@
 #include <QTextDocument>
 #include <QTextDocumentFragment>
 #include <QPainter>
+#include <QHelpEvent>
 #include <QScrollBar>
 #include <QScopedValueRollback>
 #include <QtMath>
@@ -493,6 +495,22 @@ void PageTextEdit::paintCodeShading(QPainter *p, const QRectF &docClip) const
     }
 }
 
+void PageTextEdit::paintAnnotations(QPainter *p, const QRectF &docClip) const
+{
+    Annotations::paint(p, document(), docClip, m_darkPage);
+}
+
+bool PageTextEdit::event(QEvent *event)
+{
+    if (event->type() == QEvent::ToolTip) {
+        auto *he = static_cast<QHelpEvent *>(event);
+        if (Annotations::handleToolTip(this, he->pos(), this)) {
+            return true;
+        }
+    }
+    return QTextEdit::event(event);
+}
+
 void PageTextEdit::setTableResizeEnabled(bool on)
 {
     m_tableResize = on;
@@ -583,6 +601,7 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
             const QPointF offset(horizontalScrollBar()->value(), verticalScrollBar()->value());
             p.translate(-offset);
             paintCodeShading(&p, QRectF(event->rect()).translated(offset));
+            paintAnnotations(&p, QRectF(event->rect()).translated(offset));
         }
         QTextEdit::paintEvent(event);
         {
@@ -623,6 +642,7 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
     }
     p.setClipRect(ctx.clip);
     paintCodeShading(&p, ctx.clip);
+    paintAnnotations(&p, ctx.clip);
     document()->documentLayout()->draw(&p, ctx);
     paintLeaders(&p, ctx.clip);
     p.end();

@@ -1,4 +1,5 @@
 #include "DocumentIo.hpp"
+#include "Annotations.hpp"
 #include "Images.hpp"
 #include "ParagraphStyles.hpp"
 #include "StyleFonts.hpp"
@@ -1544,7 +1545,15 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
             const QStringView name = reader.name();
             const bool wasTab = tabJustWritten;
             tabJustWritten = false;
-            if (name == QLatin1String("table-of-content") && reader.prefix() == QLatin1String("text")) {
+            if (name == QLatin1String("annotation") && reader.prefix() == QLatin1String("office")) {
+                // Comment body must not enter the document: its own text:p would
+                // close the real paragraph, and the words after the comment
+                // start (the annotated range itself) would be dropped.
+                reader.skipCurrentElement();
+                continue;
+            } else if (name == QLatin1String("annotation-end") && reader.prefix() == QLatin1String("office")) {
+                continue;
+            } else if (name == QLatin1String("table-of-content") && reader.prefix() == QLatin1String("text")) {
                 closeParagraph();
                 tocCurrent = tocCount++;
                 if (reader.attributes().value(QStringLiteral("text:name")) == QLatin1String("zwriter-toc")) {
@@ -2162,6 +2171,7 @@ bool loadOdt(QTextDocument *doc, const QString &path, QString *error)
     restyleTables(doc->rootFrame());
     applyOdtTableLayouts(doc, odtTableLayouts(xml));
     normaliseImportedBlocks(doc);
+    Annotations::applyFromOdt(doc, xml);
     {
         QTextCursor c(doc);
         for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
@@ -2723,8 +2733,13 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
             || b.blockFormat().hasProperty(GeneratedTocTitleProperty);
     }
     const bool anyToc = anyGeneratedToc || (source && !source->property("zwriter.odtTocs").toStringList().isEmpty());
+    // clone() used at save time does not copy document properties, and on
+    // some Qt versions it drops custom QTextCharFormat user properties, so
+    // comments are read from the original document (source), not the copy.
+    const QTextDocument *annDoc = source ? source : doc;
+    const bool anyAnn = Annotations::present(annDoc);
     if (headingStyles.isEmpty() && tables.isEmpty() && textStyleFamilies.isEmpty() && !anyFloat
-        && namedStyles.isEmpty() && codeSpanStyles.isEmpty() && !anyLineHeight && !anyToc) {
+        && namedStyles.isEmpty() && codeSpanStyles.isEmpty() && !anyLineHeight && !anyToc && !anyAnn) {
         return true;
     }
     auto fail = [error](const QString &msg) {
@@ -2813,6 +2828,9 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
     }
     if (anyToc && source && !patchRestoredTocs(root, doc, source)) {
         return fail(QStringLiteral("could not restore the table of contents"));
+    }
+    if (anyAnn) {
+        Annotations::insertIntoOdt(root, annDoc);
     }
     // Qt's writer indents child elements of a span ("\n          <text:s/>"): in a
     // paragraph that whitespace would read as a stray space in other readers
@@ -3238,12 +3256,12 @@ QString markdownText(const QTextDocument *doc)
     }
     // toRawText(), not toPlainText(): the latter turns no-break spaces into
     // ordinary spaces, which would change the file.
-    QString text = doc->toRawText();
-    text.remove(QChar(0xFDD0)); // frame markers / objects (only from rich
-    text.remove(QChar(0xFDD1)); // documents saved as Markdown)
-    text.remove(QChar::ObjectReplacementCharacter);
-    text.replace(QChar::ParagraphSeparator, eol);
-    text.replace(QChar::LineSeparator, eol);
+    // Annotation point marks (zero-width spaces) are dropped so comments do
+    // not leak into Markdown or plain-text saves.
+    QString text = Annotations::plainTextWithoutComments(doc);
+    if (eol != QLatin1String("\n")) {
+        text.replace(QLatin1Char('\n'), eol);
+    }
     return text;
 }
 
@@ -3345,7 +3363,15 @@ bool writeFormat(QTextDocument *doc, const QString &path, Format format, QString
         return true;
     }
     if (format == Format::Txt) {
-        return saveWithWriter(doc, path, QByteArrayLiteral("plaintext"), error);
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return fail(QStringLiteral("Could not write %1.").arg(path));
+        }
+        const QByteArray data = Annotations::plainTextWithoutComments(doc).toUtf8();
+        if (file.write(data) != data.size() || !file.flush()) {
+            return fail(QStringLiteral("Short write to %1.").arg(path));
+        }
+        return true;
     }
     QByteArray data;
     if (format == Format::Markdown) {

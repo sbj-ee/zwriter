@@ -3,6 +3,22 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.28.1] — 2026-12-07
+
+Keep comments in an ODT through open and save (a data-loss fix).
+
+- **Comments stay in the file.** `office:annotation` and `office:annotation-end` (LibreOffice
+  range comments and point comments, with author, date and text) are preserved when you open
+  and save an ODT. 1.28.0 and earlier dropped them: the comment body leaked into the document
+  as ordinary text, and the rest of a paragraph after a range comment was lost.
+- **A marker in the editor.** A range comment is a light highlight on the anchored words; a
+  point comment is a small mark. Hover either for the author and the comment text. The highlight
+  is painted only, so print, PDF and EPUB never show it. Markdown and plain-text export skip
+  comments. There is no comment pane or a way to add a comment in zwriter yet (1.29.0).
+- **Editing is safe.** Typing next to a comment leaves it in place. If you delete the text a
+  comment is attached to, the comment is dropped rather than written as an orphan
+  `office:annotation-end`.
+
 ## [1.28.0] — 2026-12-06
 
 File → Close, plus two small follow-ups from the 1.27.0 review.
