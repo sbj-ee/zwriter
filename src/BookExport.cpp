@@ -1,5 +1,6 @@
 #include "ZipPackage.hpp"
 #include "BookExport.hpp"
+#include "AnnotationMarks.hpp"
 
 #include "BookManifest.hpp"
 #include "Captions.hpp"
@@ -281,6 +282,7 @@ Result build(const BookManifest &book, const Options &options, const PrintLayout
             // The fragment's first paragraph merges into this block, so give
             // it that paragraph's format (a heading stays a heading).
             c.insertBlock(ch.begin().blockFormat(), ch.begin().charFormat());
+            Annotations::removeAllMarks(&ch); // comment marks are not printed
             c.insertFragment(QTextDocumentFragment(&ch));
         }
     }
@@ -610,7 +612,7 @@ QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QL
             open << QStringLiteral("<sub>");
             close.prepend(QStringLiteral("</sub>"));
         }
-        out += open.join(QString()) + (code ? escCode(f.text()) : esc(f.text())) + close.join(QString());
+        out += open.join(QString()) + (code ? escCode(Annotations::textWithoutMarks(cf, f.text())) : esc(Annotations::textWithoutMarks(cf, f.text()))) + close.join(QString());
     }
     return out;
 }

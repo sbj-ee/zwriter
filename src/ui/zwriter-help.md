@@ -32,6 +32,9 @@ Use **File → Open…** (`Ctrl+O`) or **File → Open Recent** (`Ctrl+1` … `C
 
 **File → Close** (`Ctrl+W`, `Cmd+W` on Mac) puts the current document away and leaves a blank untitled document, as if you had just started zwriter (ODT, with your new-document page size and margins). If the document has unsaved changes, you are asked to Save, Don't Save or Cancel; Cancel (or a Save that does not finish) leaves the document as it is. The closed file stays on Open Recent. **File → Quit** still closes the app.
 
+**Comments in an ODT.** Comments written in LibreOffice or another word processor (range comments and point comments) stay in the file when you open and save it. In the editor, a highlighted range or a small marker shows where a comment is; hover it to read the author and the text. You cannot add, edit or list comments in zwriter yet. Markdown, plain text, print, PDF and EPUB leave comments out. If you delete the words a comment is attached to, the comment is dropped.
+
+
 **Crash recovery.** While a document has unsaved changes, zwriter keeps a copy of them in a private folder: a few seconds after you stop typing, and at least once a minute while you type. It never writes your own file; only **Save** does that. If zwriter crashes, the power goes or it is forced to quit, the next start lists the documents it kept: **Restore** opens them with their changes unsaved (save to keep them), **Discard** deletes the copies and **Decide Later** asks again next time. If the file was changed on disk after the copy was kept, **Save** asks where to save, so neither version is lost. Copies are deleted when you save, choose *Don't Save* or close normally, and after 30 days. **File → Keep Recovery Copies** turns this off.
 
 ## Hide-Away Toolbar & View Modes

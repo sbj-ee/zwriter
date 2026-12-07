@@ -57,6 +57,9 @@ public:
     // follows the theme and never reaches a saved file (print, PDF and EPUB
     // shade their own copy).
     void paintCodeShading(QPainter *p, const QRectF &docClip) const;
+    // Comment ranges and point markers (1.28.1). Painted only, like Code Block
+    // shading: not stored, so print and PDF never show them.
+    void paintAnnotations(QPainter *p, const QRectF &docClip) const;
     // True on the dark themes: the shade is a light veil instead of a dark one.
     void setDarkPage(bool dark);
     bool darkPage() const { return m_darkPage; }
@@ -102,6 +105,7 @@ protected:
     void changeEvent(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
+    bool event(QEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;

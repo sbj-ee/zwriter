@@ -20,7 +20,7 @@ Public repository: https://github.com/sbj-ee/zwriter
 
 ## Status
 
-**1.28.0** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
+**1.28.1** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
 [Releases page](https://github.com/sbj-ee/zwriter/releases); changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install
@@ -105,6 +105,7 @@ never installed.
 - **Find / Replace** — keyboard-first bar (Ctrl+F / Ctrl+H); next/prev, replace, replace all; optional match case
 - **Recent files** — File → Open Recent; persisted via QSettings; stale paths cleared
 - **Close** (1.28.0) — File → Close (`Ctrl+W`, `Cmd+W` on Mac) puts the current document away and leaves a blank untitled window, as at launch (ODT, your new-document page size and margins). Unsaved changes are asked about first (Save / Don't Save / Cancel). The closed file stays on Open Recent. File → Quit still closes the app.
+- **Comments** (1.28.1) — comments written in an ODT (`office:annotation`, including LibreOffice range and point comments) are kept when you open and save the file: author, date, text and anchors stay as they were. A highlighted range or a small marker shows where a comment is; hover it for the author and text. There is no comment pane yet (that is 1.29.0). Markdown, plain text, print, PDF and EPUB skip comments. If you delete the text a comment is attached to, the comment is dropped rather than written as invalid XML.
 - **Crash recovery** (File → Keep Recovery Copies, default **on**) — while a document has unsaved changes, zwriter keeps a copy of it in a private folder (`~/.local/share/sbj-ee/zwriter/recovery/` on Linux, `~/Library/Application Support/sbj-ee/zwriter/recovery/` on macOS): 5 s after typing stops, and at least every 60 s during a long burst. **Your own file is never written** except when you save. After a crash, power cut or forced quit, the next start offers the kept copies (**Restore / Discard / Decide Later**); a restored document has its original name, formatting and caret position, and is unsaved until you save it. If the file was changed on disk after the copy was kept, Save asks where to save instead of overwriting it. Copies go when you save, choose Don't Save or close normally; ones nobody restores are deleted after 30 days. Markdown copies are byte for byte; everything else is kept as ODT. Design: [docs/design/autosave.md](docs/design/autosave.md)
 - **Restore cursor position** (View → Restore Cursor Position, default **on**) — reopening one of the last 100 files puts the caret back where you left it
 - **Smart quotes / dashes** (default **off**) — curly quotes and en/em dashes from ASCII while typing
@@ -250,7 +251,7 @@ Markdown and TXT are plain UTF-8 text; nothing else is written into a `.md` file
 a version header.
 
 ```cmake
-project(zwriter VERSION 1.28.0 LANGUAGES CXX)  # bump here only
+project(zwriter VERSION 1.28.1 LANGUAGES CXX)  # bump here only
 ```
 
 Semver `MAJOR.MINOR.PATCH`. GitHub Release tags: `vX.Y.Z`. Artifacts:

@@ -17,7 +17,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.28.0 LANGUAGES CXX)
+project(zwriter VERSION 1.28.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -129,6 +129,7 @@ add_executable(zwriter
   src/MainWindowInternal.hpp
   src/MainWindow.hpp
   src/DocumentIo.cpp
+  src/Annotations.cpp
   src/Images.cpp
   src/ParagraphStyles.cpp
   src/StyleFonts.cpp
@@ -146,6 +147,7 @@ add_executable(zwriter
   src/SymbolDialog.hpp
   src/Images.hpp
   src/DocumentIo.hpp
+  src/Annotations.hpp
   src/DocumentMeta.cpp
   src/DocumentMeta.hpp
   src/PropertiesDialog.cpp
@@ -347,6 +349,7 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(odt_roundtrip_test
     tests/odt_roundtrip_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -364,6 +367,7 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(images_test
     tests/images_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/DocumentIo.hpp
     src/Images.cpp
     src/ParagraphStyles.cpp
@@ -380,6 +384,7 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(paragraph_test
     tests/paragraph_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -394,6 +399,7 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(toc_preserve_test
     tests/toc_preserve_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -410,6 +416,7 @@ if(ZWRITER_BUILD_TESTS)
     src/BookToc.cpp
     src/BookManifest.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -427,6 +434,7 @@ if(ZWRITER_BUILD_TESTS)
     src/BookManifest.cpp
     src/Captions.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -447,6 +455,7 @@ if(ZWRITER_BUILD_TESTS)
     src/BookManifest.cpp
     src/Captions.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -465,6 +474,7 @@ if(ZWRITER_BUILD_TESTS)
     src/BookManifest.cpp
     src/Captions.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -480,6 +490,7 @@ if(ZWRITER_BUILD_TESTS)
     tests/captions_test.cpp
     src/Captions.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -494,6 +505,7 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(regression_test
     tests/regression_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -515,6 +527,7 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(atomic_save_test
     tests/atomic_save_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -532,6 +545,7 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(margins_test
     tests/margins_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -549,6 +563,7 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(odt_package_test
     tests/odt_package_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -568,6 +583,7 @@ if(ZWRITER_BUILD_TESTS)
     tests/codeblock_test.cpp
     src/DocumentMeta.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -582,9 +598,31 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME codeblock COMMAND codeblock_test)
   set_tests_properties(codeblock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # Comments (1.28.1): office:annotation / annotation-end survive open and save.
+  add_executable(annotations_test
+    tests/annotations_test.cpp
+    src/Annotations.cpp
+    src/BookExport.cpp
+    src/BookManifest.cpp
+    src/Captions.cpp
+    src/DocumentMeta.cpp
+    src/DocumentIo.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/PrintLayout.cpp
+  )
+  target_include_directories(annotations_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
+  target_compile_definitions(annotations_test PRIVATE ZW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(annotations_test PRIVATE Qt6::Widgets Qt6::PrintSupport)
+  add_test(NAME annotations COMMAND annotations_test)
+  set_tests_properties(annotations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   add_executable(stylefonts_test
     tests/stylefonts_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -612,6 +650,7 @@ if(ZWRITER_BUILD_TESTS)
     src/AlignmentActions.cpp
     src/AlignmentActions.hpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -630,6 +669,7 @@ if(ZWRITER_BUILD_TESTS)
   add_executable(markdown_test
     tests/markdown_test.cpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
     src/StyleFonts.cpp
@@ -776,6 +816,7 @@ if(TARGET Qt6::Widgets)
     src/BookSidebar.cpp
     src/BookSidebar.hpp
     src/DocumentIo.cpp
+    src/Annotations.cpp
     src/DocumentIo.hpp
     src/Images.cpp
     src/ParagraphStyles.cpp

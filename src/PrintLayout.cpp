@@ -1,4 +1,5 @@
 #include "PrintLayout.hpp"
+#include "AnnotationMarks.hpp"
 
 #include "ParagraphStyles.hpp"
 
@@ -82,6 +83,7 @@ QTextDocument *copyForPrint(const QTextDocument &src)
     if (src.begin().isValid() && doc->begin().isValid()) {
         QTextCursor(doc->begin()).setBlockFormat(src.begin().blockFormat());
     }
+    Annotations::removeAllMarks(doc); // comment marks are not printed
     shadeCode(doc);
     return doc;
 }
