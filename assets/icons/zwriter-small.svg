@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="zwriter typewriter with Zorro Z (small sizes)">
+  <title>zwriter (16–32 px)</title>
+  <!-- Small-size variant: simplified typewriter (no hairline rules or return lever;
+       fewer, thicker keys) and a thickened copy of the same Zorro Z path, so the Z
+       stays legible at 16–32 px. Used to rasterize zwriter-16/24/32.png. -->
+  <defs>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="40"/>
+    </filter>
+    <path id="z" d="M 250 450
+                    C 390 356 590 304 802 270
+                    C 690 410 560 560 440 676
+                    C 580 658 700 628 808 578
+                    C 680 676 470 746 222 822
+                    C 360 670 500 520 640 372
+                    C 520 366 360 390 250 450 Z"/>
+    <clipPath id="tileClip"><rect width="1024" height="1024" rx="192"/></clipPath>
+  </defs>
+
+  <rect width="1024" height="1024" rx="192" fill="#1e1e1e"/>
+  <g clip-path="url(#tileClip)">
+    <g transform="scale(8)">
+      <!-- Platen / roller (slightly taller so it holds a 1-px bar at 16 px) -->
+      <rect x="26" y="27" width="76" height="16" rx="8" fill="#d4d4d4"/>
+      <rect x="22" y="31" width="10" height="8" rx="2" fill="#a0a0a0"/>
+      <rect x="96" y="31" width="10" height="8" rx="2" fill="#a0a0a0"/>
+      <!-- Paper: no hairline rules -->
+      <rect x="40" y="16" width="48" height="24" rx="3" fill="#f0f0f0"/>
+      <!-- Body -->
+      <path d="M22 46 h84 a8 8 0 0 1 8 8 v36 a10 10 0 0 1-10 10 H24 a10 10 0 0 1-10-10 V54 a8 8 0 0 1 8-8z" fill="#3c3c3c"/>
+      <!-- Three fat key blobs + a space bar (individual keys vanish at 16 px) -->
+      <g fill="#d4d4d4">
+        <rect x="34" y="58" width="18" height="12" rx="3"/>
+        <rect x="55" y="58" width="18" height="12" rx="3"/>
+        <rect x="76" y="58" width="18" height="12" rx="3"/>
+        <rect x="40" y="78" width="48" height="12" rx="3"/>
+      </g>
+    </g>
+    <use href="#z" fill="#53833e" stroke="#53833e" stroke-width="60" filter="url(#glow)" opacity="0.5"/>
+    <use href="#z" fill="none" stroke="#0a0e11" stroke-width="150" stroke-linejoin="round"/>
+    <use href="#z" fill="#82e164" stroke="#82e164" stroke-width="70" stroke-linejoin="round"/>
+  </g>
+</svg>

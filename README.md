@@ -20,7 +20,7 @@ Public repository: https://github.com/sbj-ee/zwriter
 
 ## Status
 
-**1.24.1** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
+**1.25.1** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
 [Releases page](https://github.com/sbj-ee/zwriter/releases); changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install
@@ -109,7 +109,7 @@ never installed.
 - **Smart quotes / dashes** (default **off**) — curly quotes and en/em dashes from ASCII while typing
 - Esc chrome pin/unpin, F11 fullscreen
 - Optional typewriter key-sound toggle (**default off**) — old-manual-typewriter `key-1..6.wav` strikes (random variant per key), `space.wav` for Space/Backspace, and `return.wav` carriage slide and bell; typing/Return only (not arrow navigation)
-- Typewriter icon branding
+- Typewriter + Zorro-Z icon branding
 - **Tables** (QTextTable): Format → Insert Table…; Tab between cells; add/remove row or column; ODT + PDF/print
 - **Header & Footer** (Format → Header & Footer…): left/center/right plain-text bands; `{page}` / `{pages}` tokens; visible in Full Page, print, and PDF; ODT meta.xml round-trip; **page numbers are opt-in and off by default** — Format → Page Numbers adds `{page}` to an empty footer band (centre first) and removes only what it added, so custom header/footer text survives an off/on cycle; drawn on every page
 - **Paragraph alignment** — Format → Align or the toolbar: Align Left (`Ctrl+L`), Center (`Ctrl+E`), Align Right (`Ctrl+R`), Justify (`Ctrl+J`); `Cmd` on macOS. Applies to the paragraph at the cursor or every paragraph a selection touches, as one undo step; choosing the alignment a paragraph already has changes nothing (no undo step, no unsaved-changes mark). Enter in an empty centered line keeps the centering. Saved to ODT (`fo:text-align`) and RTF (`\ql \qc \qr \qj`), and honoured in Full Page view, print, Print Preview and PDF; the last line of a justified paragraph stays ragged, as in other word processors
@@ -154,7 +154,7 @@ never installed.
 - **Document Properties** (author / created / last edit; ODT metadata best-effort)
 - **ODT** native default save; **Markdown** (byte-faithful) + **TXT** + basic **RTF** open/save
 - **Optional typewriter key sounds** (toggle, default **off**; bundled `assets/sounds/key-1..6.wav` + `space.wav` + `return.wav`, synthesized by `tools/gen_typewriter_sounds.py`; Qt Multimedia / QSoundEffect)
-- **Typewriter icon** branding
+- **Typewriter + Zorro-Z icon** branding
 - **Typewriter scrolling** (toggle, default **on**)
 - **Focus mode** (sentence or paragraph scope)
 - **Find and replace** (Ctrl+F / Ctrl+H)
@@ -248,7 +248,7 @@ Markdown and TXT are plain UTF-8 text; nothing else is written into a `.md` file
 a version header.
 
 ```cmake
-project(zwriter VERSION 1.24.1 LANGUAGES CXX)  # bump here only
+project(zwriter VERSION 1.25.1 LANGUAGES CXX)  # bump here only
 ```
 
 Semver `MAJOR.MINOR.PATCH`. GitHub Release tags: `vX.Y.Z`. Artifacts:
@@ -376,5 +376,6 @@ is embedded in the app, and is installed as `share/doc/zwriter/iA-Writer-Fonts-O
 
 ## Icon
 
-Classic **typewriter** silhouette (`assets/icons/zwriter.svg` /
-`zwriter-128.png`) — not a Word-like W, not a fountain pen.
+The classic **typewriter** silhouette with the shared green Zorro Z (`assets/icons/zwriter.svg` /
+`zwriter-128.png`), the same mark as zterminal and zmail. A small-size SVG (`zwriter-small.svg`)
+is used for the 16, 24 and 32 px PNGs so the Z stays legible. Not a Word-like W, not a fountain pen.

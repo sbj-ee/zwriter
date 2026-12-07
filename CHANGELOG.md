@@ -3,6 +3,16 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.25.1] — 2026-12-06
+
+Zorro-Z app icon, in the same family as zterminal and zmail.
+
+- The typewriter silhouette now carries the shared green slashing Z (`assets/icons/zwriter.svg`).
+  A small-size SVG (`zwriter-small.svg`) is used for the 16, 24 and 32 px PNGs so the Z stays
+  legible. Linux hicolor icons, the Qt resource, the README glyph and the macOS `.icns` input
+  PNGs are all regenerated from those SVGs. The `.icns` itself is still built on macOS with
+  `iconutil`.
+
 ## [1.24.1] — 2026-12-06
 
 LibreOffice opens zwriter's ODT files again; saves survive a power cut.
