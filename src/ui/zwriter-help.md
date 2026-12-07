@@ -30,6 +30,8 @@ zwriter opens and saves **ODT** (the native rich-text format), **Markdown** (`.m
 
 Use **File → Open…** (`Ctrl+O`) or **File → Open Recent** (`Ctrl+1` … `Ctrl+8`) to reopen a file. **File → Save** / **Save As…** write the current document; the format follows the name you choose. A reopened file puts the caret back where you left it (**View → Restore Cursor Position** turns that off).
 
+**File → Close** (`Ctrl+W`, `Cmd+W` on Mac) puts the current document away and leaves a blank untitled document, as if you had just started zwriter (ODT, with your new-document page size and margins). If the document has unsaved changes, you are asked to Save, Don't Save or Cancel; Cancel (or a Save that does not finish) leaves the document as it is. The closed file stays on Open Recent. **File → Quit** still closes the app.
+
 **Crash recovery.** While a document has unsaved changes, zwriter keeps a copy of them in a private folder: a few seconds after you stop typing, and at least once a minute while you type. It never writes your own file; only **Save** does that. If zwriter crashes, the power goes or it is forced to quit, the next start lists the documents it kept: **Restore** opens them with their changes unsaved (save to keep them), **Discard** deletes the copies and **Decide Later** asks again next time. If the file was changed on disk after the copy was kept, **Save** asks where to save, so neither version is lost. Copies are deleted when you save, choose *Don't Save* or close normally, and after 30 days. **File → Keep Recovery Copies** turns this off.
 
 ## Hide-Away Toolbar & View Modes
@@ -119,6 +121,7 @@ These match the commands in zwriter's menus. On macOS use **Cmd** in place of **
 | Open Recent (first eight files) | Ctrl+1 … Ctrl+8 |
 | Save | Ctrl+S |
 | Save As… | Ctrl+Shift+S |
+| Close | Ctrl+W |
 | Export as PDF… | Ctrl+Shift+E |
 | Print… | Ctrl+P |
 | Quit | Ctrl+Q |

@@ -762,6 +762,24 @@ void MainWindow::buildFileMenu()
 
     m_fileMenu->addSeparator();
 
+    // 1.28.0: put the document away and leave a blank untitled window. Not
+    // Quit: the window stays open. Standard Close shortcut (Ctrl+W / Cmd+W).
+    m_closeAction = m_fileMenu->addAction(QStringLiteral("&Close"));
+    m_closeAction->setObjectName(QStringLiteral("fileClose"));
+    // QKeySequence::Close is Ctrl+W on some platforms and Ctrl+F4 on others
+    // (Windows, and some Qt builds on Linux). Always include Ctrl+W (Cmd+W on
+    // Mac) so the documented shortcut works everywhere.
+    QList<QKeySequence> closeKeys = QKeySequence::keyBindings(QKeySequence::Close);
+    const QKeySequence ctrlW(Qt::CTRL | Qt::Key_W);
+    if (!closeKeys.contains(ctrlW)) {
+        closeKeys.append(ctrlW);
+    }
+    m_closeAction->setShortcuts(closeKeys);
+    m_closeAction->setToolTip(QStringLiteral("Close this document and start a blank one (Ctrl+W)"));
+    connect(m_closeAction, &QAction::triggered, this, &MainWindow::fileClose);
+
+    m_fileMenu->addSeparator();
+
     m_tocAction = m_fileMenu->addAction(QStringLiteral("Insert/Update &Table of Contents"));
     m_tocAction->setObjectName(QStringLiteral("fileToc"));
     m_tocAction->setToolTip(QStringLiteral("The book's chapters and their headings, in book order, at the cursor "
@@ -815,8 +833,8 @@ void MainWindow::buildFileMenu()
     quitAct->setShortcut(QKeySequence::Quit);
     connect(quitAct, &QAction::triggered, this, &QWidget::close);
 
-    for (QAction *a : {newAct, m_newMarkdownAction, openAct, saveAct, saveAsAct, exportAct, printAct,
-                       propsAct, quitAct}) {
+    for (QAction *a : {newAct, m_newMarkdownAction, openAct, saveAct, saveAsAct, m_closeAction, exportAct,
+                       printAct, propsAct, quitAct}) {
         addAction(a);
     }
 }

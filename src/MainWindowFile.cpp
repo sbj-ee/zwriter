@@ -234,6 +234,26 @@ void MainWindow::fileNewMarkdown()
     startNewDocument(true);
 }
 
+// Close the current document and leave a blank untitled one, as at launch
+// (ODT, new-document page size and margins). The window stays open. A closed
+// file stays on Open Recent. Recovery copies of the closed document are
+// dropped by resetDocument() → setCurrentFile().
+void MainWindow::fileClose()
+{
+    if (!maybeSave()) {
+        return;
+    }
+    if (m_findBar) {
+        m_findBar->setFindText(QString());
+        m_findBar->setStatus(QString(), false);
+        hideFindBar();
+    }
+    resetDocument(false);
+    if (m_outline) {
+        m_outline->rebuildNow();
+    }
+}
+
 void MainWindow::fileNewFromOutline()
 {
     OutlineDraftDialog dlg(this);
@@ -335,6 +355,18 @@ bool MainWindow::maybeSave()
         m_editor->document()->setModified(false);
         updateWindowTitle();
         return true;
+    }
+    if (m_unsavedPromptForTest.has_value()) {
+        const UnsavedPrompt choice = *m_unsavedPromptForTest;
+        m_unsavedPromptForTest.reset();
+        if (choice == UnsavedPrompt::Discard) {
+            return true;
+        }
+        if (choice != UnsavedPrompt::Save) {
+            return false; // Cancel, or any unexpected value
+        }
+        fileSave();
+        return !m_dirty; // a failed or canceled Save aborts
     }
     QMessageBox box(this);
     box.setIcon(QMessageBox::NoIcon);

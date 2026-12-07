@@ -20,7 +20,7 @@ Public repository: https://github.com/sbj-ee/zwriter
 
 ## Status
 
-**1.27.0** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
+**1.28.0** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
 [Releases page](https://github.com/sbj-ee/zwriter/releases); changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install
@@ -89,7 +89,7 @@ never installed.
 - **Fit Page to Width** (View → Fit Page to Width, `Ctrl+Shift+W`, default off) — in Full Page view, zooms the page so it fills the window width and follows the window as you resize it. Only the view is scaled: lines and pages break exactly as they print, and the document is not changed
 - **Bundled iA Writer fonts** — iA Writer **Duo** (Markdown-mode default) and **Mono** are embedded in the app and appear in the font picker; see [Font credits](#font-credits)
 - **Default body face (ODT / TXT / RTF): TeX Gyre Heros at 12 pt** (1.26.0; a Helvetica clone — `TeX Gyre Heros` → `Helvetica Neue` → `Helvetica` → `Arial` → `Liberation Sans` → `Nimbus Sans` → generic `sans-serif`, so whichever is installed is used; Heros is not bundled: install it from [GUST](https://www.gust.org.pl/projects/e-foundry/tex-gyre/heros) or your TeX distribution, e.g. Debian `fonts-texgyre`, macOS MacTeX / TeX Live). New documents get it and save it by name in the ODT, so LibreOffice substitutes a sans where it is missing. **Existing documents keep their stored fonts** (before 1.26.0 the default was Courier New at 12 pt; those files, and a Courier default you saved in Format → Styles…, are untouched). Markdown mode is unchanged (iA Writer Duo). Switch/enlarge anytime via the font picker; ODT round-trip preserves face/size; print/PDF honor fonts and match Full Page density
-- **Six menus, nothing extra**: **File** (New / New Markdown Document / New Book / New Chapter / Open / Recent / Save / Keep Recovery Copies / Insert/Update Table of Contents / Export PDF / Export Book (PDF, EPUB) / Print Book / Print / Print Preview / Page Setup / Page Size, Margins & Ruler Units / Properties / Quit), **Edit** (Undo–Redo, Cut/Copy/Paste, Paste as Plain Text, Find / Replace), **Format** (B/I/U, Subscript/Superscript, Paragraph Style, Paragraph…, Increase/Decrease Indent, Align, Lists, Insert Table, Table rows/columns, Insert Image, Insert Caption, Insert Page Break, Page Numbers, Header & Footer, Clear Formatting), **Insert** (Symbol…, Table, Image, Caption, Page Break), **View** (Full Page, Fit Page to Width, Zoom In, Zoom Out, Actual Size, Ruler, Symbol Autocomplete, Math Auto-Replace, Page Guides, Typewriter Scroll, Focus Mode, Key Sounds, Spell Check, Smart Quotes, Theme, Always Show Toolbar, Markdown Preview, Library Sidebar, Choose Library Folder, Book Sidebar, Restore Cursor Position, Full Screen), **Help**
+- **Six menus, nothing extra**: **File** (New / New Markdown Document / New Book / New Chapter / Open / Recent / Save / Close / Keep Recovery Copies / Insert/Update Table of Contents / Export PDF / Export Book (PDF, EPUB) / Print Book / Print / Print Preview / Page Setup / Page Size, Margins & Ruler Units / Properties / Quit), **Edit** (Undo–Redo, Cut/Copy/Paste, Paste as Plain Text, Find / Replace), **Format** (B/I/U, Subscript/Superscript, Paragraph Style, Paragraph…, Increase/Decrease Indent, Align, Lists, Insert Table, Table rows/columns, Insert Image, Insert Caption, Insert Page Break, Page Numbers, Header & Footer, Clear Formatting), **Insert** (Symbol…, Table, Image, Caption, Page Break), **View** (Full Page, Fit Page to Width, Zoom In, Zoom Out, Actual Size, Ruler, Symbol Autocomplete, Math Auto-Replace, Page Guides, Typewriter Scroll, Focus Mode, Key Sounds, Spell Check, Smart Quotes, Theme, Always Show Toolbar, Markdown Preview, Library Sidebar, Choose Library Folder, Book Sidebar, Restore Cursor Position, Full Screen), **Help**
 - **Polished native Save/Open/Export dialogs** (Qt `QFileDialog`: Documents sidebar, last-dir via QSettings, live suffix from filter, OS overwrite confirm, Create Directory/New Folder via native panel, titles “Save Document” / “Open Document” / “Export PDF” / “Export Book as PDF” / “Export Book as EPUB”)
 - **Native save default: ODT**; also open/save **Markdown** (text byte-faithful; pictures in `<name>.assets/`), **TXT** and best-effort **RTF** (no proprietary `.zwriter`, no DOCX in v1). **What ODT round-trips:** text including repeated spaces, tabs and line breaks; font family/size; bold/italic/underline; Heading 1–3 (saved as `text:h` with an outline level, so they reopen as headings in zwriter and LibreOffice); paragraph alignment (left / center / right / justify as `fo:text-align`; from LibreOffice files also `start` / `end` and alignment inherited from named styles such as Title or Text Body in styles.xml); paragraph indents, spacing, line spacing and named styles (Title, Subtitle, Block Quote, Caption, Bibliography); pictures (inline or wrapped, with captions); tables of contents (zwriter's generated one, and a LibreOffice one kept as it was); bulleted/numbered/nested lists (nested levels keep their own numbering/bullet style, also from LibreOffice files); tables incl. merged cells; blank paragraphs; manual page breaks; header/footer text and document properties (meta.xml; header, footer, page size and margins are also written as an ODF master page in styles.xml, so LibreOffice shows them). After one save, further save/open cycles give the same document again (checked by `tests/odt_roundtrip_test`). **What does not:** text/highlight colours (dropped, so text follows the theme), footnotes, links, and per-table styling — a reopened table always gets zwriter's standard border/padding, so custom table borders are lost. Opening a file never marks it modified
 - **Open from anywhere**: `zwriter FILE…` on the command line (`zwriter --version`, `zwriter --help`), or *Open With → zwriter* / double-click in a file manager (the desktop entry registers ODT, Markdown, plain text and RTF; the macOS app declares `.md` / `.markdown`). The first file opens in the running window, each further file in its own window. Files with an unrecognised extension (`.conf`, …) open as plain text and are saved back as plain text — never rewritten as ODT
@@ -104,6 +104,7 @@ never installed.
 - **Focus mode** — dim everything except the current paragraph or sentence (scope in View → Focus Scope). Sentences are found with Unicode sentence boundaries (`QTextBoundaryFinder`), so `?`, `!`, quotes and non-Latin punctuation work; each theme has its own dim colour
 - **Find / Replace** — keyboard-first bar (Ctrl+F / Ctrl+H); next/prev, replace, replace all; optional match case
 - **Recent files** — File → Open Recent; persisted via QSettings; stale paths cleared
+- **Close** (1.28.0) — File → Close (`Ctrl+W`, `Cmd+W` on Mac) puts the current document away and leaves a blank untitled window, as at launch (ODT, your new-document page size and margins). Unsaved changes are asked about first (Save / Don't Save / Cancel). The closed file stays on Open Recent. File → Quit still closes the app.
 - **Crash recovery** (File → Keep Recovery Copies, default **on**) — while a document has unsaved changes, zwriter keeps a copy of it in a private folder (`~/.local/share/sbj-ee/zwriter/recovery/` on Linux, `~/Library/Application Support/sbj-ee/zwriter/recovery/` on macOS): 5 s after typing stops, and at least every 60 s during a long burst. **Your own file is never written** except when you save. After a crash, power cut or forced quit, the next start offers the kept copies (**Restore / Discard / Decide Later**); a restored document has its original name, formatting and caret position, and is unsaved until you save it. If the file was changed on disk after the copy was kept, Save asks where to save instead of overwriting it. Copies go when you save, choose Don't Save or close normally; ones nobody restores are deleted after 30 days. Markdown copies are byte for byte; everything else is kept as ODT. Design: [docs/design/autosave.md](docs/design/autosave.md)
 - **Restore cursor position** (View → Restore Cursor Position, default **on**) — reopening one of the last 100 files puts the caret back where you left it
 - **Smart quotes / dashes** (default **off**) — curly quotes and en/em dashes from ASCII while typing
@@ -249,7 +250,7 @@ Markdown and TXT are plain UTF-8 text; nothing else is written into a `.md` file
 a version header.
 
 ```cmake
-project(zwriter VERSION 1.27.0 LANGUAGES CXX)  # bump here only
+project(zwriter VERSION 1.28.0 LANGUAGES CXX)  # bump here only
 ```
 
 Semver `MAJOR.MINOR.PATCH`. GitHub Release tags: `vX.Y.Z`. Artifacts:
@@ -326,7 +327,7 @@ at build time.
 | `Esc` | Close find bar if open; else toggle always-show / hide-away chrome (default: always shown; also View → Always Show Toolbar) |
 | Mouse near top / bottom | Temporarily reveal chrome when hide-away is on |
 | `F11` | Fullscreen |
-| `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | Open / Save / Save As (default filter ODT) |
+| `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+W` | Open / Save / Save As (default filter ODT) / Close |
 | `Ctrl+F` / `Ctrl+H` | Find / Replace (macOS: `Cmd+F` / `Cmd+Option+F`) |
 | `F3` / `Shift+F3` | Find next / previous (searches the last term even with the bar closed) |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / italic / underline |
@@ -335,6 +336,7 @@ at build time.
 | `Ctrl+Shift+B` / `Ctrl+Shift+N` | Bulleted / numbered list |
 | `Ctrl+\` | Clear formatting |
 | `Ctrl+N` | New document |
+| `Ctrl+W` | Close document (window stays open with a blank untitled document; macOS: `Cmd+W`) |
 | `Ctrl+Alt+N` | New Markdown document |
 | `Ctrl+Alt+P` | Toggle Markdown preview (Markdown documents; default off) |
 | `Ctrl+Alt+O` | Toggle the outline pane (all documents; default off) |
