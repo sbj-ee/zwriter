@@ -1,5 +1,6 @@
 #include "WritingHighlighter.hpp"
 #include "MarkdownSyntax.hpp"
+#include "ParagraphStyles.hpp"
 
 #include <QColor>
 #include <QFont>
@@ -45,17 +46,17 @@ void WritingHighlighter::setMarkdownEnabled(bool on)
 
 void WritingHighlighter::setColors(const ThemeColors &colors)
 {
+    const bool dark = colors.id != QLatin1String("paper");
     if (m_markup == colors.markup && m_code == colors.code && m_link == colors.link
-        && m_quote == colors.quote) {
+        && m_quote == colors.quote && m_darkPage == dark) {
         return;
     }
+    m_darkPage = dark;
     m_markup = colors.markup;
     m_code = colors.code;
     m_link = colors.link;
     m_quote = colors.quote;
-    if (m_markdown) {
-        rehighlightKeepingModified();
-    }
+    rehighlightKeepingModified(); // Markdown ink, and the shading of code spans
 }
 
 void WritingHighlighter::refreshAll()
@@ -67,7 +68,34 @@ void WritingHighlighter::highlightBlock(const QString &text)
 {
     if (!m_markdown) {
         setCurrentBlockState(MarkdownSyntax::kStateNormal);
-        highlightSpelling(text, nullptr);
+        // Inline code spans: shaded, and (like a whole Code Block) not spell checked.
+        const bool codeBlock = ParagraphStyles::isCodeBlock(currentBlock().blockFormat());
+        QList<quint16> flags(text.size(), MarkdownSyntax::None);
+        bool anySpan = false;
+        const int base = currentBlock().position();
+        for (auto it = currentBlock().begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            if (!frag.isValid() || !ParagraphStyles::isCodeSpan(frag.charFormat())) {
+                continue;
+            }
+            const int start = frag.position() - base;
+            const int len = qMin(int(frag.length()), int(text.size()) - start);
+            if (len <= 0) {
+                continue;
+            }
+            anySpan = true;
+            for (int k = start; k < start + len; ++k) {
+                flags[k] = MarkdownSyntax::Code;
+            }
+            if (!codeBlock) {
+                QTextCharFormat fmt;
+                fmt.setBackground(ParagraphStyles::editorCodeSpanShade(m_darkPage));
+                setFormat(start, len, fmt);
+            }
+        }
+        if (!codeBlock) {
+            highlightSpelling(text, anySpan ? &flags : nullptr);
+        }
         return;
     }
     QList<quint16> flags;

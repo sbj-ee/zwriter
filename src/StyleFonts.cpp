@@ -1,5 +1,6 @@
 #include "StyleFonts.hpp"
 
+#include "DocumentIo.hpp"
 #include "ParagraphStyles.hpp"
 
 #include <QJsonDocument>
@@ -161,6 +162,8 @@ QStringList families(const Map &map, const QString &key, const QStringList &body
         chain = bodyChain;
     } else if (key.startsWith(QLatin1String("Heading"))) {
         chain = headingChain;
+    } else if (key == ParagraphStyles::codeBlockName()) {
+        chain = DocumentIo::monospaceFontFamilies(); // Code Block is monospace, whatever the body face
     }
     if (e.family.isEmpty()) {
         return chain;
@@ -190,8 +193,10 @@ QString css(const Map &map, const QString &key)
     QString out;
     if (!e.family.isEmpty()) {
         const bool mono = key == QLatin1String("Body");
-        out += QStringLiteral("font-family:%1, %2;").arg(cssFamily(e.family),
-                                                           mono ? QStringLiteral("serif") : QStringLiteral("sans-serif"));
+        out += QStringLiteral("font-family:%1, %2;")
+                   .arg(cssFamily(e.family), key == ParagraphStyles::codeBlockName() ? QStringLiteral("monospace")
+                                             : mono                                 ? QStringLiteral("serif")
+                                                                                    : QStringLiteral("sans-serif"));
     }
     if (!qFuzzyCompare(e.pointSize, b.pointSize)) {
         out += QStringLiteral("font-size:%1pt;").arg(QString::number(e.pointSize, 'g', 4));

@@ -1,4 +1,5 @@
 #include "ParagraphStyles.hpp"
+#include "DocumentIo.hpp"
 #include "StyleFonts.hpp"
 
 #include <QTextBlock>
@@ -51,6 +52,18 @@ const QList<Style> &named()
         bib.indent = -cmToPx(1.27); // hanging indent
         bib.bottom = ptToPx(6);
         s << bib;
+        // Code Block (1.27.0): LibreOffice's "Preformatted Text". Zero vertical
+        // margins so neighbouring code paragraphs form one shaded block; a
+        // little side margin keeps the text off the shading's edge.
+        Style code;
+        code.name = codeBlockName();
+        code.display = QStringLiteral("Code Block");
+        code.odfDisplay = QStringLiteral("Preformatted Text");
+        code.left = ptToPx(6);
+        code.right = ptToPx(6);
+        code.pointSize = 11;
+        code.code = true;
+        s << code;
         return s;
     }();
     return styles;
@@ -59,7 +72,7 @@ const QList<Style> &named()
 const Style *find(const QString &name)
 {
     for (const Style &s : named()) {
-        if (s.name == name || s.display == name) {
+        if (s.name == name || s.display == name || (!s.odfDisplay.isEmpty() && s.odfDisplay == name)) {
             return &s;
         }
     }
@@ -96,6 +109,7 @@ void apply(QTextCursor cursor, const QString &name)
     forEachBlock(cursor, [s](QTextCursor &c, const QTextBlock &b) {
         QTextBlockFormat bf = b.blockFormat();
         const bool had = !styleOf(bf).isEmpty();
+        const bool hadCode = isCodeBlock(bf);
         QTextCharFormat cf;
         if (s) {
             bf.setProperty(StyleNameProperty, s->name);
@@ -109,8 +123,15 @@ void apply(QTextCursor cursor, const QString &name)
             // Family and size from the style fonts (1.15.0, Format > Styles…).
             const StyleFonts::Entry fe = StyleFonts::entry(StyleFonts::active(), s->name);
             cf.setFontPointSize(fe.pointSize);
-            if (!fe.family.isEmpty()) {
+            if (s->code) {
+                // Monospace whatever the body face is; the paragraph is code
+                // as a whole, so no run in it is a separate code span.
+                cf.setFontFamilies(StyleFonts::families(StyleFonts::active(), s->name, QStringList(), QStringList()));
+                cf.setProperty(CodeSpanProperty, false);
+            } else if (!fe.family.isEmpty()) {
                 cf.setFontFamilies(QStringList{fe.family});
+            } else if (hadCode) {
+                cf.setFontFamilies(faceFor(QTextBlockFormat())); // out of a Code Block: the body face
             }
             cf.setFontWeight(s->weight);
             cf.setFontItalic(s->italic);
@@ -125,6 +146,11 @@ void apply(QTextCursor cursor, const QString &name)
                 bf.setBottomMargin(0);
                 cf.setFontItalic(false);
             }
+            if (hadCode) { // leaving a Code Block: the body face and size come back
+                cf.setFontFamilies(faceFor(QTextBlockFormat()));
+                cf.setFontPointSize(StyleFonts::entry(StyleFonts::active(), QStringLiteral("Body")).pointSize);
+                cf.setProperty(CodeSpanProperty, false);
+            }
         }
         c.setBlockFormat(bf);
         if (cf.propertyCount() > 0) {
@@ -134,6 +160,120 @@ void apply(QTextCursor cursor, const QString &name)
             text.mergeCharFormat(cf);
         }
     });
+}
+
+bool isCodeBlock(const QTextBlockFormat &format)
+{
+    return styleOf(format) == codeBlockName();
+}
+
+bool isCodeSpan(const QTextCharFormat &format)
+{
+    return format.property(CodeSpanProperty).toBool();
+}
+
+bool inCode(const QTextBlockFormat &block, const QTextCharFormat &typing)
+{
+    return isCodeBlock(block) || isCodeSpan(typing);
+}
+
+QStringList faceFor(const QTextBlockFormat &block)
+{
+    const QString key = StyleFonts::keyFor(block.headingLevel(), styleOf(block));
+    QStringList fams = StyleFonts::families(StyleFonts::active(), key, DocumentIo::defaultFontFamilies(),
+                                            DocumentIo::headingFontFamilies());
+    if (fams.isEmpty()) { // a named style with no face of its own: the body's
+        fams = StyleFonts::families(StyleFonts::active(), QStringLiteral("Body"), DocumentIo::defaultFontFamilies(),
+                                    DocumentIo::headingFontFamilies());
+    }
+    return fams;
+}
+
+QTextCharFormat codeSpanFormat(bool on)
+{
+    QTextCharFormat f;
+    f.setProperty(CodeSpanProperty, on);
+    if (on) {
+        f.setFontFamilies(DocumentIo::monospaceFontFamilies());
+    }
+    return f;
+}
+
+bool allCodeSpan(const QTextCursor &cursor)
+{
+    if (!cursor.hasSelection()) {
+        return isCodeSpan(cursor.charFormat());
+    }
+    QTextDocument *doc = cursor.document();
+    const int from = cursor.selectionStart();
+    const int to = cursor.selectionEnd();
+    bool any = false;
+    for (QTextBlock b = doc->findBlock(from); b.isValid() && b.position() < to; b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            if (frag.position() + frag.length() <= from || frag.position() >= to) {
+                continue;
+            }
+            any = true;
+            if (!isCodeSpan(frag.charFormat())) {
+                return false;
+            }
+        }
+    }
+    return any;
+}
+
+void setCodeSpan(QTextCursor cursor, bool on)
+{
+    if (!cursor.hasSelection()) {
+        return;
+    }
+    QTextDocument *doc = cursor.document();
+    const int from = cursor.selectionStart();
+    const int to = cursor.selectionEnd();
+    struct Run {
+        int pos, len;
+        QTextCharFormat f;
+    };
+    QList<Run> runs; // collected first: editing merges and splits fragments
+    for (QTextBlock b = doc->findBlock(from); b.isValid() && b.position() < to; b = b.next()) {
+        const QStringList face = on ? DocumentIo::monospaceFontFamilies() : faceFor(b.blockFormat());
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            const int a = qMax(frag.position(), from);
+            const int z = qMin(frag.position() + frag.length(), to);
+            if (a >= z || frag.charFormat().isImageFormat()) {
+                continue;
+            }
+            QTextCharFormat f;
+            f.setProperty(CodeSpanProperty, on);
+            f.setFontFamilies(face);
+            runs.append({a, z - a, f});
+        }
+    }
+    cursor.beginEditBlock();
+    for (const Run &r : std::as_const(runs)) {
+        QTextCursor c(doc);
+        c.setPosition(r.pos);
+        c.setPosition(r.pos + r.len, QTextCursor::KeepAnchor);
+        c.mergeCharFormat(r.f);
+    }
+    cursor.endEditBlock();
+}
+
+QColor printCodeShade()
+{
+    return QColor(QStringLiteral("#eeeeee"));
+}
+
+QColor editorCodeShade(bool darkPage)
+{
+    return darkPage ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 16);
+}
+
+QColor editorCodeSpanShade(bool darkPage)
+{
+    return darkPage ? QColor(255, 255, 255, 30) : QColor(0, 0, 0, 22);
 }
 
 void changeIndent(QTextCursor cursor, int steps)

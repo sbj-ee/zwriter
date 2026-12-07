@@ -3,6 +3,7 @@
 #include <QTextLayout>
 #include "DocumentIo.hpp"
 #include "Images.hpp"
+#include "ParagraphStyles.hpp"
 #include "TableColumns.hpp"
 
 #include <QBuffer>
@@ -467,6 +468,31 @@ void PageTextEdit::paintLeaders(QPainter *p, const QRectF &docClip) const
     }
 }
 
+void PageTextEdit::setDarkPage(bool dark)
+{
+    if (m_darkPage != dark) {
+        m_darkPage = dark;
+        viewport()->update();
+    }
+}
+
+void PageTextEdit::paintCodeShading(QPainter *p, const QRectF &docClip) const
+{
+    const QTextDocument *doc = document();
+    QAbstractTextDocumentLayout *layout = doc->documentLayout();
+    const QColor shade = ParagraphStyles::editorCodeShade(m_darkPage);
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (!ParagraphStyles::isCodeBlock(b.blockFormat())) {
+            continue;
+        }
+        const QRectF br = layout->blockBoundingRect(b);
+        if (!br.intersects(docClip)) {
+            continue;
+        }
+        p->fillRect(br, shade);
+    }
+}
+
 void PageTextEdit::setTableResizeEnabled(bool on)
 {
     m_tableResize = on;
@@ -552,6 +578,12 @@ void PageTextEdit::paintTableResizeGuide()
 void PageTextEdit::paintEvent(QPaintEvent *event)
 {
     if (!isZoomed()) {
+        {
+            QPainter p(viewport()); // under the text
+            const QPointF offset(horizontalScrollBar()->value(), verticalScrollBar()->value());
+            p.translate(-offset);
+            paintCodeShading(&p, QRectF(event->rect()).translated(offset));
+        }
         QTextEdit::paintEvent(event);
         {
             QPainter p(viewport());
@@ -590,6 +622,7 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
         ctx.selections.append({tc, sel});
     }
     p.setClipRect(ctx.clip);
+    paintCodeShading(&p, ctx.clip);
     document()->documentLayout()->draw(&p, ctx);
     paintLeaders(&p, ctx.clip);
     p.end();

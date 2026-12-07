@@ -52,6 +52,14 @@ public:
     qreal zoom() const { return m_zoom; }
     // Dot leaders across the tab of table-of-contents lines (painted only).
     void paintLeaders(QPainter *p, const QRectF &docClip) const;
+    // Faint shading under Code Block paragraphs (1.27.0), painted below the
+    // text in document coordinates. Painted, not stored in the document: it
+    // follows the theme and never reaches a saved file (print, PDF and EPUB
+    // shade their own copy).
+    void paintCodeShading(QPainter *p, const QRectF &docClip) const;
+    // True on the dark themes: the shade is a light veil instead of a dark one.
+    void setDarkPage(bool dark);
+    bool darkPage() const { return m_darkPage; }
     bool isZoomed() const { return m_zoom != 1.0; }
     QPoint toDocument(const QPoint &viewportPos) const;
     QRect toView(const QRectF &documentRect) const;
@@ -104,6 +112,7 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
 
 private:
+    bool m_darkPage = false;
     void reapplyPageSize();
     void updateInset();
     void restartCaretBlink();

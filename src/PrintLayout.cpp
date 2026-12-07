@@ -1,8 +1,11 @@
 #include "PrintLayout.hpp"
 
+#include "ParagraphStyles.hpp"
+
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QAbstractTextDocumentLayout>
+#include <QBrush>
 #include <QPainter>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -31,12 +34,55 @@ QSizeF sheetSizeMm(const QPageLayout &layout)
     return layout.fullRect(QPageLayout::Millimeter).size();
 }
 
+// Code Blocks and code spans print on a light gray shade (the editor paints
+// its own, theme-colored one; the saved file carries the shade in its styles).
+static void shadeCode(QTextDocument *doc)
+{
+    const QBrush shade(ParagraphStyles::printCodeShade());
+    struct Run {
+        int pos, len;
+    };
+    QList<Run> spans;
+    QList<int> blocks;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (ParagraphStyles::isCodeBlock(b.blockFormat())) {
+            blocks << b.position();
+            continue;
+        }
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            if (it.fragment().isValid() && ParagraphStyles::isCodeSpan(it.fragment().charFormat())) {
+                spans.append({it.fragment().position(), it.fragment().length()});
+            }
+        }
+    }
+    if (blocks.isEmpty() && spans.isEmpty()) {
+        return;
+    }
+    doc->setUndoRedoEnabled(false);
+    for (const int pos : std::as_const(blocks)) {
+        QTextCursor c(doc);
+        c.setPosition(pos);
+        QTextBlockFormat bf = c.blockFormat();
+        bf.setBackground(shade);
+        c.setBlockFormat(bf);
+    }
+    for (const Run &r : std::as_const(spans)) {
+        QTextCursor c(doc);
+        c.setPosition(r.pos);
+        c.setPosition(r.pos + r.len, QTextCursor::KeepAnchor);
+        QTextCharFormat f;
+        f.setBackground(shade);
+        c.mergeCharFormat(f);
+    }
+}
+
 QTextDocument *copyForPrint(const QTextDocument &src)
 {
     QTextDocument *doc = src.clone();
     if (src.begin().isValid() && doc->begin().isValid()) {
         QTextCursor(doc->begin()).setBlockFormat(src.begin().blockFormat());
     }
+    shadeCode(doc);
     return doc;
 }
 
