@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QScopedValueRollback>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
@@ -121,6 +122,7 @@ CommentsPane::CommentsPane(QWidget *parent)
         commitPending(); // typed into the box of the comment we are leaving
         loadBox();
         updateButtons();
+        emit currentCommentChanged(currentName());
     });
     connect(m_text, &QPlainTextEdit::textChanged, this, [this]() {
         if (!m_loadingBox && !m_boxName.isEmpty()) {
@@ -270,6 +272,100 @@ void CommentsPane::applyTheme(const ThemeColors &c)
         "QTreeWidget#commentsTree::item:selected { background-color: %5; color: %6; }")
                       .arg(c.barBg.name(), c.fg.name(), c.muted.name(), c.hover.name(), c.accentSoft.name(),
                            c.accentFg.name()));
+    m_theme = c;
+    styleInputs();
+}
+
+// The comment text box and the Reply field (1.29.1). Left alone they take the
+// colours of the platform style, which on macOS can be the system's dark
+// appearance while zwriter shows its light theme (black fields, a placeholder
+// that is hard to read). Give them the app theme's input colours, from the
+// theme palette: Base = input background, Text = ink, PlaceholderText = the
+// muted ink (readable on both). Also set as a stylesheet scoped to the two
+// fields, because a stylesheet wins over a palette on platforms whose style
+// paints the field itself.
+void CommentsPane::styleInputs()
+{
+    ++m_styleInputsCalls;
+    if (!m_theme || m_stylingInputs) {
+        return;
+    }
+    const QScopedValueRollback<bool> guard(m_stylingInputs, true);
+    const ThemeColors &c = *m_theme;
+    for (QWidget *w : {static_cast<QWidget *>(m_text), static_cast<QWidget *>(m_reply)}) {
+        QPalette pal = w->palette();
+        for (const QPalette::ColorGroup g : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+            pal.setColor(g, QPalette::Base, c.inputBg);
+            pal.setColor(g, QPalette::Text, g == QPalette::Disabled ? c.muted : c.fg);
+            pal.setColor(g, QPalette::PlaceholderText, c.muted);
+        }
+        // Only when different, so restyling cannot cause another palette change.
+        if (w->palette() != pal) {
+            w->setPalette(pal);
+        }
+        if (auto *plain = qobject_cast<QPlainTextEdit *>(w)) {
+            if (plain->viewport()->palette() != pal) {
+                plain->viewport()->setPalette(pal);
+            }
+        }
+    }
+    const QString css = QStringLiteral(
+        "QPlainTextEdit#commentsText, QLineEdit#commentsReply {"
+        " background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 3px 6px;"
+        " placeholder-text-color: %4; selection-background-color: %5; selection-color: %6; }"
+        "QPlainTextEdit#commentsText:disabled, QLineEdit#commentsReply:disabled {"
+        " background-color: %1; color: %4; placeholder-text-color: %4; }"
+        "QPushButton#commentsSave, QPushButton#commentsResolve, QPushButton#commentsDelete,"
+        " QPushButton#commentsReplyButton {"
+        " background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 3px 8px; }"
+        "QPushButton#commentsSave:hover, QPushButton#commentsResolve:hover, QPushButton#commentsDelete:hover,"
+        " QPushButton#commentsReplyButton:hover { background-color: %7; }"
+        "QPushButton#commentsSave:disabled, QPushButton#commentsResolve:disabled, QPushButton#commentsDelete:disabled,"
+        " QPushButton#commentsReplyButton:disabled { color: %4; }")
+                            .arg(c.inputBg.name(), c.fg.name(), c.border.name(), c.muted.name(), c.accentSoft.name(),
+                                 c.accentFg.name(), c.hover.name());
+    for (QWidget *w : {static_cast<QWidget *>(m_text), static_cast<QWidget *>(m_reply), static_cast<QWidget *>(m_save),
+                       static_cast<QWidget *>(m_resolve), static_cast<QWidget *>(m_delete),
+                       static_cast<QWidget *>(m_replyButton)}) {
+        if (w->styleSheet() != css) {
+            w->setStyleSheet(css);
+        }
+    }
+}
+
+QColor CommentsPane::inputBackground() const
+{
+    return m_text->palette().color(QPalette::Base);
+}
+
+QColor CommentsPane::inputTextColor() const
+{
+    return m_text->palette().color(QPalette::Active, QPalette::Text);
+}
+
+QColor CommentsPane::placeholderColor() const
+{
+    return m_text->palette().color(QPalette::PlaceholderText);
+}
+
+void CommentsPane::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    // The system switched between light and dark: put the app theme's colours
+    // back on the fields (the platform may have replaced the palette).
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange
+        || event->type() == QEvent::StyleChange || event->type() == QEvent::ThemeChange) {
+        // After Qt has passed the new palette on to the children. One queued
+        // call at a time, and never while styleInputs() itself is running, so a
+        // change caused by restyling cannot loop.
+        if (!m_restyleQueued && !m_stylingInputs) {
+            m_restyleQueued = true;
+            QTimer::singleShot(0, this, [this]() {
+                m_restyleQueued = false;
+                styleInputs();
+            });
+        }
+    }
 }
 
 void CommentsPane::scheduleRebuild()
@@ -320,6 +416,7 @@ void CommentsPane::fill()
     m_tree->verticalScrollBar()->setValue(scroll);
     loadBox(); // the box always matches the selection after a rebuild
     updateButtons();
+    emit currentCommentChanged(currentName());
     emit rebuilt(int(anns.size()));
 }
 

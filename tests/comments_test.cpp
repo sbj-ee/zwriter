@@ -16,6 +16,8 @@
 #include "BookExport.hpp"
 #include "BookManifest.hpp"
 #include "CommentsPane.hpp"
+#include "PageWidgets.hpp"
+#include "Theme.hpp"
 #include "DocumentIo.hpp"
 #include "OdfXml.hpp"
 #include "PrintLayout.hpp"
@@ -23,6 +25,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QImage>
 #include <QElapsedTimer>
 #include <QFocusEvent>
 #include <QFile>
@@ -45,6 +48,7 @@
 #include <QTreeWidget>
 #include <QtTest/QTest>
 
+#include <cmath>
 #include <cstdio>
 #include <memory>
 
@@ -794,6 +798,341 @@ void testPaneBox(const QString &dir)
     }
 }
 
+// 1.29.1 polish: pane fields follow the app theme; anchored ranges are highlighted.
+double contrast(const QColor &a, const QColor &b)
+{
+    auto lum = [](const QColor &c) {
+        auto f = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c.redF()) + 0.7152 * f(c.greenF()) + 0.0722 * f(c.blueF());
+    };
+    const double la = lum(a), lb = lum(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+void testPaneTheme()
+{
+    const QPalette savedAppPalette = QApplication::palette();
+    for (const char *id : {"paper", "dark", "inverse"}) {
+        const ThemeColors c = Theme::colors(QLatin1String(id));
+        CommentsPane pane;
+        pane.resize(280, 420);
+        pane.applyTheme(c);
+        pane.show();
+        QApplication::processEvents();
+        const QString tag = QStringLiteral("[%1] ").arg(QLatin1String(id));
+        check(pane.inputBackground() == c.inputBg && pane.inputTextColor() == c.fg && pane.placeholderColor() == c.muted,
+              qPrintable(tag + QStringLiteral("T the pane's fields use the app theme's input, text and placeholder colours")),
+              pane.inputBackground().name() + QLatin1Char(' ') + pane.inputTextColor().name() + QLatin1Char(' ')
+                  + pane.placeholderColor().name() + QStringLiteral(" want ") + c.inputBg.name() + QLatin1Char(' ') + c.fg.name());
+        // Rendered: the text box and the Reply field are the theme's input colour.
+        const QImage img = pane.grab().toImage();
+        auto sample = [&](QWidget *w) {
+            const QPoint at = w->mapTo(&pane, QPoint(w->width() - 12, w->height() / 2));
+            return img.pixelColor(at);
+        };
+        const QColor box = sample(pane.textEdit());
+        const QColor reply = sample(pane.replyEdit());
+        check(box == c.inputBg && reply == c.inputBg,
+              qPrintable(tag + QStringLiteral("T rendered text box and Reply field are the theme input colour")),
+              box.name() + QLatin1Char(' ') + reply.name());
+        check(contrast(c.muted, c.inputBg) >= 3.0,
+              qPrintable(tag + QStringLiteral("T the placeholder colour contrasts with the field (at least 3:1)")),
+              QString::number(contrast(c.muted, c.inputBg), 'f', 2));
+        // The system switches appearance: the rendered fields keep the app theme.
+        QPalette foreign = QApplication::palette();
+        foreign.setColor(QPalette::Base, QColor(0, 0, 0));
+        foreign.setColor(QPalette::PlaceholderText, QColor(20, 20, 20));
+        QApplication::setPalette(foreign);
+        QApplication::processEvents();
+        const QImage after = pane.grab().toImage();
+        auto sampleAfter = [&](QWidget *w) {
+            const QPoint at = w->mapTo(&pane, QPoint(w->width() - 12, w->height() / 2));
+            return after.pixelColor(at);
+        };
+        check(sampleAfter(pane.textEdit()) == c.inputBg && sampleAfter(pane.replyEdit()) == c.inputBg,
+              qPrintable(tag + QStringLiteral("T rendered after a system palette change: still the app theme")),
+              sampleAfter(pane.textEdit()).name());
+        // Restyling is bounded: the palette change (and anything restyling
+        // itself causes) leads to a small, fixed number of styleInputs() calls.
+        const int before = pane.styleInputsCalls();
+        QApplication::setPalette(savedAppPalette);
+        for (int i = 0; i < 5; ++i) {
+            QApplication::processEvents();
+        }
+        const int calls = pane.styleInputsCalls() - before;
+        check(calls <= 3, qPrintable(tag + QStringLiteral("T one system palette change: a bounded number of restyles")),
+              QString::number(calls));
+        const int beforeTheme = pane.styleInputsCalls();
+        pane.applyTheme(Theme::colors(QLatin1String(id)));
+        for (int i = 0; i < 5; ++i) {
+            QApplication::processEvents();
+        }
+        const int themeCalls = pane.styleInputsCalls() - beforeTheme;
+        check(themeCalls <= 3, qPrintable(tag + QStringLiteral("T re-applying the zwriter theme: a bounded number of restyles")),
+              QString::number(themeCalls));
+        QApplication::setPalette(savedAppPalette);
+    }
+    QApplication::setPalette(savedAppPalette);
+    check(QApplication::palette() == savedAppPalette, "T the application palette is restored after the test");
+}
+
+// How much `img` differs from `base`: the summed colour distance (a stronger
+// tint, or a tint plus an underline, always gives a larger number; a pixel
+// count can stay the same when both already exceed a threshold).
+qint64 differenceSum(const QImage &img, const QImage &base)
+{
+    qint64 n = 0;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor a = img.pixelColor(x, y), b = base.pixelColor(x, y);
+            n += std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue());
+        }
+    }
+    return n;
+}
+
+// Count pixels in `img` that differ from `base` by more than a little.
+int changedPixels(const QImage &img, const QImage &base)
+{
+    int n = 0;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor a = img.pixelColor(x, y), b = base.pixelColor(x, y);
+            if (std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue()) > 24) {
+                ++n;
+            }
+        }
+    }
+    return n;
+}
+
+void testHighlight(const QString &dir)
+{
+    for (const bool dark : {false, true}) {
+        const QString tag = dark ? QStringLiteral("[dark] ") : QStringLiteral("[light] ");
+        PageTextEdit ed;
+        ed.resize(700, 200);
+        ed.setDarkPage(dark);
+        QPalette pal = ed.palette();
+        pal.setColor(QPalette::Base, dark ? QColor(20, 21, 23) : QColor(250, 247, 241));
+        pal.setColor(QPalette::Text, dark ? QColor(230, 230, 230) : QColor(26, 26, 26));
+        ed.setPalette(pal);
+        ed.viewport()->setPalette(pal);
+        ed.setStyleSheet(QStringLiteral("QTextEdit { background-color: %1; color: %2; }")
+                             .arg(dark ? "#141517" : "#faf7f1", dark ? "#e6e6e6" : "#1a1a1a"));
+        ed.setPlainText(kText);
+        ed.show();
+        QApplication::processEvents();
+        const QImage plain = ed.viewport()->grab().toImage();
+
+        QTextCursor c(ed.document());
+        const int at = kText.indexOf(QStringLiteral("brown fox"));
+        c.setPosition(at);
+        c.setPosition(at + 9, QTextCursor::KeepAnchor);
+        const QString rg = Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+        QTextCursor z(ed.document());
+        z.setPosition(0);
+        ed.setTextCursor(z);
+        QApplication::processEvents();
+        const QImage on = ed.viewport()->grab().toImage();
+        const int onPixels = changedPixels(on, plain);
+        check(onPixels > 150, qPrintable(tag + QStringLiteral("L Show Comments on: the anchored range is highlighted")),
+              QString::number(onPixels));
+        check(ed.commentHighlights().size() == 1, qPrintable(tag + QStringLiteral("L one highlight for the range")));
+
+        ed.setSelectedComment(rg);
+        QApplication::processEvents();
+        const QImage sel = ed.viewport()->grab().toImage();
+        const int selPixels = changedPixels(sel, plain);
+        const qint64 onSum = differenceSum(on, plain);
+        const qint64 selSum = differenceSum(sel, plain);
+        check(selSum > onSum + onSum / 5 && selPixels >= onPixels && ed.commentHighlights().size() == 1,
+              qPrintable(tag + QStringLiteral("L selected in the pane: stronger highlight (and underline)")),
+              QStringLiteral("%1 -> %2 (summed colour difference)").arg(onSum).arg(selSum));
+        ed.setSelectedComment(QString());
+
+        ed.setShowComments(false);
+        QApplication::processEvents();
+        const QImage off = ed.viewport()->grab().toImage();
+        check(changedPixels(off, plain) < 20 && ed.commentHighlights().isEmpty(),
+              qPrintable(tag + QStringLiteral("L Show Comments off: no highlight")), QString::number(changedPixels(off, plain)));
+        ed.setShowComments(true);
+    }
+
+    // Saved ODT carries no highlight formatting.
+    QTextDocument d;
+    d.setPlainText(kText);
+    QTextCursor c(&d);
+    const int at = kText.indexOf(QStringLiteral("brown fox"));
+    c.setPosition(at);
+    c.setPosition(at + 9, QTextCursor::KeepAnchor);
+    Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+    QString err;
+    const QString xml = saveTo(&d, dir + QStringLiteral("/hl.odt"), &err);
+    check(!xml.isEmpty() && !xml.contains(QStringLiteral("background-color")) && !xml.contains(QStringLiteral("fo:background")),
+          "L the saved ODT has no highlight / background formatting", err);
+    bool bg = false;
+    for (QTextBlock b = d.begin(); b.isValid(); b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            bg = bg || it.fragment().charFormat().hasProperty(QTextFormat::BackgroundBrush);
+        }
+    }
+    check(!bg, "L the document's character formats have no background");
+
+    // Markdown output too.
+    const QString md = dir + QStringLiteral("/hl.md");
+    check(DocumentIo::save(&d, md, DocumentIo::Format::Markdown, &err), "L saved Markdown", err);
+    QFile mf(md);
+    const QString mdText = mf.open(QIODevice::ReadOnly) ? QString::fromUtf8(mf.readAll()) : QString();
+    check(mdText.contains(QStringLiteral("brown fox")) && !mdText.contains(QStringLiteral("background"))
+              && !mdText.contains(QStringLiteral("<mark")) && !mdText.contains(QStringLiteral("range")),
+          "L the saved Markdown has no highlight markup and no comment", mdText);
+
+    // Focus mode and the comment highlight coexist: the combiner keeps both.
+    {
+        PageTextEdit ed;
+        ed.resize(700, 200);
+        ed.setPlainText(kText);
+        ed.show();
+        QTextCursor c(ed.document());
+        const int at = kText.indexOf(QStringLiteral("brown fox"));
+        c.setPosition(at);
+        c.setPosition(at + 9, QTextCursor::KeepAnchor);
+        Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+        QApplication::processEvents();
+        ed.viewport()->grab();
+        check(ed.extraSelections().size() == 1, "F comment highlight is an extra selection", QString::number(ed.extraSelections().size()));
+        QTextEdit::ExtraSelection focus;
+        focus.cursor = QTextCursor(ed.document());
+        focus.cursor.setPosition(0);
+        focus.cursor.setPosition(4, QTextCursor::KeepAnchor);
+        focus.format.setForeground(QColor(Qt::gray));
+        ed.setFocusSelections({focus});
+        check(ed.extraSelections().size() == 2, "F Focus mode on: both selections are set", QString::number(ed.extraSelections().size()));
+        ed.setShowComments(false);
+        check(ed.extraSelections().size() == 1 && ed.extraSelections().first().format.hasProperty(QTextFormat::ForegroundBrush),
+              "F Show Comments off: the focus selection stays", QString::number(ed.extraSelections().size()));
+        ed.setShowComments(true);
+        check(ed.extraSelections().size() == 2, "F Show Comments on again: both", QString::number(ed.extraSelections().size()));
+        ed.setFocusSelections({});
+        check(ed.extraSelections().size() == 1 && ed.extraSelections().first().format.hasProperty(QTextFormat::BackgroundBrush),
+              "F Focus mode off: the comment highlight stays", QString::number(ed.extraSelections().size()));
+    }
+}
+
+// A reply selected in the pane: its thread's anchored range is strong and underlined.
+void testReplySelected()
+{
+    PageTextEdit ed;
+    ed.resize(700, 200);
+    ed.setPlainText(kText);
+    ed.show();
+    QTextCursor c(ed.document());
+    const int at = kText.indexOf(QStringLiteral("brown fox"));
+    c.setPosition(at);
+    c.setPosition(at + 9, QTextCursor::KeepAnchor);
+    const QString rg = Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+    const QString r1 = Annotations::addReply(ed.document(), rg, QStringLiteral("B"), QStringLiteral("reply"), kWhen.addSecs(60));
+    const QString r2 = Annotations::addReply(ed.document(), r1, QStringLiteral("C"), QStringLiteral("reply to reply"), kWhen.addSecs(90));
+    QTextCursor z(ed.document());
+    z.setPosition(0);
+    ed.setTextCursor(z);
+    CommentsPane pane;
+    pane.attachEditor(&ed);
+    QObject::connect(&pane, &CommentsPane::currentCommentChanged, &ed,
+                     [&ed](const QString &name) { ed.setSelectedComment(name); });
+    QApplication::processEvents();
+    const QImage on = ed.viewport()->grab().toImage();
+    auto strongCount = [&]() {
+        int n = 0;
+        for (const Annotations::Highlight &h : Annotations::highlights(ed.document(), ed.selectedComment())) {
+            n += h.strong ? 1 : 0;
+        }
+        return n;
+    };
+    check(pane.selectComment(r1), "R selected the reply in the pane");
+    QApplication::processEvents();
+    check(ed.selectedComment() == r1 && Annotations::threadRoot(ed.document(), r1) == rg && strongCount() == 1,
+          "R a selected reply marks its thread's range strong", ed.selectedComment() + QLatin1Char(' ') + QString::number(strongCount()));
+    const QImage selReply = ed.viewport()->grab().toImage();
+    check(pane.selectComment(r2), "R selected the reply to the reply");
+    QApplication::processEvents();
+    check(strongCount() == 1, "R a nested reply marks its thread's range strong", QString::number(strongCount()));
+    ed.setSelectedComment(rg);
+    QApplication::processEvents();
+    const QImage selRoot = ed.viewport()->grab().toImage();
+    // Same emphasis whether the thread's first comment or a reply is selected.
+    check(differenceSum(selReply, on) > 0 && differenceSum(selReply, selRoot) * 20 < qMax<qint64>(1, differenceSum(selRoot, on)),
+          "R the reply selection draws the same stronger highlight and underline as the thread",
+          QStringLiteral("on->reply %1, reply vs root %2, on->root %3")
+              .arg(differenceSum(selReply, on)).arg(differenceSum(selReply, selRoot)).arg(differenceSum(selRoot, on)));
+}
+
+// Repaints do not reparse the comments: the highlights are cached and rebuilt
+// only when something they depend on changes.
+void testHighlightCache()
+{
+    PageTextEdit ed;
+    ed.resize(700, 200);
+    ed.setPlainText(kText);
+    ed.show();
+    QTextCursor c(ed.document());
+    const int at = kText.indexOf(QStringLiteral("brown fox"));
+    c.setPosition(at);
+    c.setPosition(at + 9, QTextCursor::KeepAnchor);
+    const QString rg = Annotations::insertComment(&c, QStringLiteral("A"), QStringLiteral("range"), kWhen);
+    QApplication::processEvents();
+    ed.viewport()->grab();
+    check(ed.commentHighlights().size() == 1, "C highlight present before the repaint check");
+    const qint64 all0 = Annotations::allCalls();
+    const int rebuilds0 = ed.commentHighlightRebuilds();
+    for (int i = 0; i < 10; ++i) {
+        ed.viewport()->repaint();
+        ed.viewport()->grab();
+        QApplication::processEvents();
+    }
+    check(Annotations::allCalls() == all0 && ed.commentHighlightRebuilds() == rebuilds0,
+          "C repaints with no changes: no comment parsing, no rebuild",
+          QStringLiteral("all() %1 -> %2, rebuilds %3 -> %4")
+              .arg(all0).arg(Annotations::allCalls()).arg(rebuilds0).arg(ed.commentHighlightRebuilds()));
+
+    // A text change before the range moves the anchor: rebuilt once, and the
+    // highlight follows without waiting for a paint.
+    const int rebuilds1 = ed.commentHighlightRebuilds();
+    QTextCursor ins(ed.document());
+    ins.setPosition(0);
+    ins.insertText(QStringLiteral("Well, "));
+    QApplication::processEvents();
+    const QList<Annotations::Highlight> hs = Annotations::highlights(ed.document(), QString());
+    const QList<QTextEdit::ExtraSelection> cached = ed.commentHighlights();
+    check(ed.commentHighlightRebuilds() == rebuilds1 + 1 && hs.size() == 1 && cached.size() == 1
+              && cached.first().cursor.selectionStart() == hs.first().start && hs.first().start == at + 6,
+          "C a text change before the range: one rebuild, cached highlight moved with the anchor",
+          QStringLiteral("rebuilds %1 -> %2, start %3").arg(rebuilds1).arg(ed.commentHighlightRebuilds())
+              .arg(hs.isEmpty() ? -1 : hs.first().start));
+
+    // Pane selection change: one rebuild.
+    const int rebuilds2 = ed.commentHighlightRebuilds();
+    ed.setSelectedComment(rg);
+    QApplication::processEvents();
+    check(ed.commentHighlightRebuilds() == rebuilds2 + 1, "C selecting a comment: one rebuild",
+          QString::number(ed.commentHighlightRebuilds() - rebuilds2));
+    // Show Comments toggle: one rebuild.
+    const int rebuilds3 = ed.commentHighlightRebuilds();
+    ed.setShowComments(false);
+    QApplication::processEvents();
+    check(ed.commentHighlightRebuilds() == rebuilds3 + 1 && ed.commentHighlights().isEmpty(),
+          "C Show Comments off: one rebuild, no highlight", QString::number(ed.commentHighlightRebuilds() - rebuilds3));
+    ed.setShowComments(true);
+    QApplication::processEvents();
+    // A reply added (stored comment data only): rebuilt.
+    const int rebuilds4 = ed.commentHighlightRebuilds();
+    Annotations::addReply(ed.document(), rg, QStringLiteral("B"), QStringLiteral("reply"), kWhen.addSecs(60));
+    QApplication::processEvents();
+    check(ed.commentHighlightRebuilds() > rebuilds4, "C a reply added: rebuilt",
+          QString::number(ed.commentHighlightRebuilds() - rebuilds4));
+}
+
 void testShortcuts()
 {
     check(CommentsPane::insertShortcut(false) == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_M)
@@ -844,6 +1183,10 @@ int main(int argc, char **argv)
     testNoLeak(tmp.path());
     testSettings();
     testShortcuts();
+    testPaneTheme();
+    testHighlight(tmp.path());
+    testReplySelected();
+    testHighlightCache();
     testPointAndRange(tmp.path());
     testHostileReplies(tmp.path());
     testPane(tmp.path());

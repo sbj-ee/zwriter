@@ -5,6 +5,7 @@
 #include <QKeySequence>
 #include <QPointer>
 #include <QString>
+#include <optional>
 #include <QWidget>
 
 class QLabel;
@@ -33,6 +34,13 @@ public:
 
     void attachEditor(QTextEdit *editor);
     void applyTheme(const ThemeColors &colors);
+    // How many times styleInputs() ran (tests: restyling must stay bounded).
+    int styleInputsCalls() const { return m_styleInputsCalls; }
+    // The comment text box and the Reply field, styled from the app theme
+    // (1.29.1): for tests.
+    QColor inputBackground() const;
+    QColor inputTextColor() const;
+    QColor placeholderColor() const;
     void scheduleRebuild();
     void rebuildNow();
 
@@ -86,13 +94,18 @@ signals:
     void commentsChanged();
     // The list was refreshed; count = comments and replies listed.
     void rebuilt(int count);
+    // The selected comment changed (empty: none). Its anchor is highlighted
+    // more strongly in the page.
+    void currentCommentChanged(const QString &name);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
     void fill();
     void loadBox();
+    void styleInputs();
     void updateButtons();
     void activate(QTreeWidgetItem *item);
     void afterChange(const QString &select);
@@ -108,6 +121,10 @@ private:
     QPushButton *m_resolve = nullptr;
     QPushButton *m_delete = nullptr;
     QTimer *m_debounce = nullptr;
+    std::optional<ThemeColors> m_theme; // last app theme (the input fields follow it)
+    bool m_stylingInputs = false;  // styleInputs() is running (no re-entry)
+    bool m_restyleQueued = false;  // a deferred styleInputs() is queued
+    int m_styleInputsCalls = 0;    // test counter
     // The text box belongs to one comment of one document, as loaded.
     QPointer<QTextDocument> m_boxDoc;
     QString m_boxName;

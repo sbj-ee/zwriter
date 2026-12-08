@@ -284,6 +284,8 @@ MainWindow::MainWindow(QWidget *parent)
     m_editor->setShowComments(m_showComments);
     m_comments->attachEditor(m_editor);
     connect(m_comments, &CommentsPane::rebuilt, this, [this]() { updateCommentsVisibility(); });
+    connect(m_comments, &CommentsPane::currentCommentChanged, this,
+            [this](const QString &name) { m_editor->setSelectedComment(name); });
     connect(m_outline, &OutlinePane::headingActivated, this, &MainWindow::goToOutlineHeading);
     connect(m_outline, &OutlinePane::escapePressed, this, [this]() { m_editor->setFocus(); });
     connect(m_outline, &OutlinePane::moveRequested, this, [this](int position, int delta) {
@@ -2949,11 +2951,8 @@ void MainWindow::updateFocusHighlight()
         return;
     }
     if (!m_focusMode) {
-        if (!m_editor->extraSelections().isEmpty()) {
-            m_editor->setExtraSelections({});
-            if (m_editor->isZoomed()) {
-                m_editor->viewport()->update();
-            }
+        if (!m_editor->focusSelections().isEmpty()) {
+            m_editor->setFocusSelections({});
         }
         return;
     }
@@ -2981,10 +2980,7 @@ void MainWindow::updateFocusHighlight()
         after.cursor.setPosition(docEnd, QTextCursor::KeepAnchor);
         extras.append(after);
     }
-    m_editor->setExtraSelections(extras);
-    if (m_editor->isZoomed()) {
-        m_editor->viewport()->update(); // QTextEdit repaints unzoomed regions
-    }
+    m_editor->setFocusSelections(extras); // combined with the comment highlights
 }
 
 void MainWindow::showFind()

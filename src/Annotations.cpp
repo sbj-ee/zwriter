@@ -51,11 +51,14 @@ QVariantMap xmlMap(const QTextDocument *doc)
     return doc ? doc->property(kXmlMapProperty).toMap() : QVariantMap();
 }
 
+void bumpRevision(QTextDocument *doc);
+
 void storeXml(QTextDocument *doc, const QString &name, const QString &xml)
 {
     QVariantMap map = xmlMap(doc);
     map.insert(name, xml);
     doc->setProperty(kXmlMapProperty, map);
+    bumpRevision(doc);
 }
 
 // Replies (1.29.0): LibreOffice writes a reply as its own office:annotation
@@ -65,6 +68,16 @@ void storeXml(QTextDocument *doc, const QString &name, const QString &xml)
 constexpr auto kRepliesProperty = "zwriter.annotationReplies"; // QVariantMap: parent -> QStringList
 
 constexpr auto kGenerationProperty = "zwriter.annotationsGeneration";
+constexpr auto kRevisionProperty = "zwriter.annotationsRevision";
+
+// Counts changes to the stored comment data (text, replies), so the editor can
+// rebuild its cached comment highlights only when needed. Separate from
+// generation(), which only counts loads: the Comments pane uses generation()
+// to tell whether its text box still belongs to the loaded document.
+void bumpRevision(QTextDocument *doc)
+{
+    doc->setProperty(kRevisionProperty, doc->property(kRevisionProperty).toInt() + 1);
+}
 
 QVariantMap repliesMap(const QTextDocument *doc)
 {
@@ -80,6 +93,7 @@ void addReplyName(QTextDocument *doc, const QString &parent, const QString &name
     }
     map.insert(parent, list);
     doc->setProperty(kRepliesProperty, map);
+    bumpRevision(doc);
 }
 
 // The replies of `name` (and theirs, depth first), in order. One visited set
@@ -836,8 +850,11 @@ Data dataFor(const QVariantMap &xmls, const QString &name)
 }
 } // namespace
 
+qint64 g_allCalls = 0;
+
 QList<Data> all(const QTextDocument *doc)
 {
+    ++g_allCalls;
     QList<Data> out;
     if (!doc) {
         return out;
@@ -1158,6 +1175,21 @@ int generation(const QTextDocument *doc)
     return doc ? doc->property(kGenerationProperty).toInt() : 0;
 }
 
+int revision(const QTextDocument *doc)
+{
+    return doc ? doc->property(kRevisionProperty).toInt() : 0;
+}
+
+qint64 allCalls()
+{
+    return g_allCalls;
+}
+
+QString threadRoot(const QTextDocument *doc, const QString &name)
+{
+    return threadOf(doc, name);
+}
+
 QString stateDigest(const QTextDocument *doc)
 {
     QString out;
@@ -1250,6 +1282,7 @@ bool removeComment(QTextDocument *doc, const QString &name)
         if (list.removeAll(name) > 0) {
             it.value() = list;
             doc->setProperty(kRepliesProperty, replies);
+            bumpRevision(doc);
             doc->setModified(true);
             return true;
         }
@@ -1325,6 +1358,88 @@ QColor rangeShade(bool darkTheme)
     return darkTheme ? QColor(255, 216, 80, 70) : QColor(255, 228, 120, 130);
 }
 
+QColor rangeShade(bool darkTheme, bool strong)
+{
+    if (strong) {
+        return darkTheme ? QColor(255, 200, 40, 150) : QColor(255, 196, 40, 190);
+    }
+    return rangeShade(darkTheme);
+}
+
+QList<Highlight> highlights(const QTextDocument *doc, const QString &selected)
+{
+    QList<Highlight> out;
+    if (!doc) {
+        return out;
+    }
+    const QString selectedRoot = selected.isEmpty() ? QString() : threadOf(doc, selected);
+    QSet<QString> seen;
+    QList<Highlight> strong;
+    for (const Data &d : all(doc)) {
+        if (d.isReply || !d.range || d.anchorStart < 0 || d.anchorEnd <= d.anchorStart || seen.contains(d.name)) {
+            continue;
+        }
+        seen.insert(d.name);
+        Highlight h;
+        h.start = d.anchorStart;
+        h.end = qMin(d.anchorEnd, doc->characterCount() - 1);
+        h.name = d.name;
+        h.strong = !selectedRoot.isEmpty() && d.name == selectedRoot;
+        (h.strong ? strong : out).append(h);
+    }
+    out += strong; // the selected range on top
+    return out;
+}
+
+void paintSelectedUnderline(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme,
+                            const QList<Highlight> &highlights)
+{
+    if (!p || !doc) {
+        return;
+    }
+    QAbstractTextDocumentLayout *layout = doc->documentLayout();
+    if (!layout) {
+        return;
+    }
+    const QColor color = darkTheme ? QColor(255, 196, 60) : QColor(214, 140, 0);
+    for (const Highlight &h : highlights) {
+        if (!h.strong) {
+            continue;
+        }
+        for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+            const int bs = b.position();
+            const int be = bs + b.length() - 1;
+            const int from = qMax(h.start, bs);
+            const int to = qMin(h.end, be);
+            if (from >= to) {
+                continue;
+            }
+            const QRectF br = layout->blockBoundingRect(b);
+            if (!br.intersects(docClip) || !b.layout()) {
+                continue;
+            }
+            QTextLayout *tl = b.layout();
+            for (int li = 0; li < tl->lineCount(); ++li) {
+                const QTextLine line = tl->lineAt(li);
+                const int ls = bs + line.textStart();
+                const int le = ls + line.textLength();
+                const int a = qMax(from, ls);
+                const int z = qMin(to, le);
+                if (a >= z) {
+                    continue;
+                }
+                const qreal x1 = line.cursorToX(a - bs);
+                const qreal x2 = line.cursorToX(z - bs);
+                const qreal y = br.top() + line.y() + line.ascent() + 2.0;
+                QPen pen(color, 2.0);
+                pen.setCapStyle(Qt::FlatCap);
+                p->setPen(pen);
+                p->drawLine(QPointF(br.left() + qMin(x1, x2), y), QPointF(br.left() + qMax(x1, x2), y));
+            }
+        }
+    }
+}
+
 void paint(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool darkTheme)
 {
     if (!p || !doc || !present(doc)) {
@@ -1334,7 +1449,6 @@ void paint(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool da
     if (!layout) {
         return;
     }
-    const QColor shade = rangeShade(darkTheme);
     const QColor mark = darkTheme ? QColor(255, 200, 60) : QColor(220, 150, 20);
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
         const QRectF br = layout->blockBoundingRect(b);
@@ -1375,9 +1489,8 @@ void paint(QPainter *p, const QTextDocument *doc, const QRectF &docClip, bool da
                     p->setBrush(mark);
                     p->setPen(Qt::NoPen);
                     p->drawPolygon(tri);
-                } else {
-                    p->fillRect(r, shade);
                 }
+                // Ranges are highlighted by extra selections (1.29.1).
             }
         }
     }

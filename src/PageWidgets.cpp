@@ -26,9 +26,11 @@
 #include <QTextDocumentFragment>
 #include <QPainter>
 #include <QHelpEvent>
+#include <QDynamicPropertyChangeEvent>
 #include <QToolTip>
 #include <QScrollBar>
 #include <QScopedValueRollback>
+#include <QCoreApplication>
 #include <QtMath>
 #include <QStyle>
 #include <QVBoxLayout>
@@ -471,11 +473,118 @@ void PageTextEdit::paintLeaders(QPainter *p, const QRectF &docClip) const
     }
 }
 
+PageTextEdit::PageTextEdit(QWidget *parent)
+    : QTextEdit(parent)
+{
+    watchDocument();
+}
+
+PageTextEdit::PageTextEdit(const QString &text, QWidget *parent)
+    : QTextEdit(text, parent)
+{
+    watchDocument();
+}
+
+void PageTextEdit::watchDocument()
+{
+    QTextDocument *doc = document();
+    if (m_watchedDocument == doc) {
+        return;
+    }
+    if (m_watchedDocument) {
+        m_watchedDocument->disconnect(this);
+        m_watchedDocument->removeEventFilter(this);
+    }
+    m_watchedDocument = doc;
+    if (doc) {
+        // Text or formatting changed: anchors may have moved (or come and gone
+        // through Undo/Redo).
+        connect(doc, &QTextDocument::contentsChange, this, [this](int, int, int) { markCommentHighlightsDirty(); });
+        // Stored comment data (comment XML, replies) lives in document
+        // properties; every change bumps Annotations::revision(). A fresh load
+        // bumps generation(); its contents changes are seen above.
+        doc->installEventFilter(this);
+    }
+    markCommentHighlightsDirty();
+}
+
+bool PageTextEdit::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_watchedDocument && event->type() == QEvent::DynamicPropertyChange) {
+        const QByteArray name = static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName();
+        if (name == QByteArrayLiteral("zwriter.annotationsRevision")) {
+            markCommentHighlightsDirty();
+        }
+    }
+    return QTextEdit::eventFilter(watched, event);
+}
+
+void PageTextEdit::markCommentHighlightsDirty()
+{
+    m_highlightsDirty = true;
+    // Outside painting the cache is rebuilt right away, so the extra
+    // selections are current before the repaint that follows the change.
+    // Inside painting the rebuild waits for a posted event (handled before
+    // the next paint); painting itself only reads the cache.
+    if (m_painting) {
+        QCoreApplication::postEvent(this, new QEvent(commentHighlightsRebuildEvent()), Qt::HighEventPriority);
+        return;
+    }
+    rebuildCommentHighlights();
+}
+
+QEvent::Type PageTextEdit::commentHighlightsRebuildEvent()
+{
+    static const int type = QEvent::registerEventType();
+    return static_cast<QEvent::Type>(type);
+}
+
+bool PageTextEdit::event(QEvent *event)
+{
+    if (event->type() == commentHighlightsRebuildEvent()) {
+        rebuildCommentHighlights();
+        return true;
+    }
+    if (event->type() == QEvent::ToolTip && m_showComments) {
+        auto *he = static_cast<QHelpEvent *>(event);
+        const QString tip = Annotations::tooltipText(Annotations::at(document(), cursorForPosition(he->pos()).position()));
+        if (!tip.isEmpty()) {
+            QToolTip::showText(he->globalPos(), tip, this);
+            return true;
+        }
+        QToolTip::hideText();
+    }
+    return QTextEdit::event(event);
+}
+
+void PageTextEdit::rebuildCommentHighlights()
+{
+    if (!m_highlightsDirty) {
+        return;
+    }
+    m_highlightsDirty = false;
+    ++m_highlightRebuilds;
+    m_cachedHighlights.clear();
+    m_cachedCommentSelections.clear();
+    if (m_showComments) {
+        m_cachedHighlights = Annotations::highlights(document(), m_selectedComment);
+        for (const Annotations::Highlight &h : std::as_const(m_cachedHighlights)) {
+            QTextEdit::ExtraSelection es;
+            es.cursor = QTextCursor(document());
+            es.cursor.setPosition(h.start);
+            es.cursor.setPosition(h.end, QTextCursor::KeepAnchor);
+            es.format.setBackground(Annotations::rangeShade(m_darkPage, h.strong));
+            m_cachedCommentSelections.append(es);
+        }
+    }
+    applyExtraSelections();
+}
+
 void PageTextEdit::setDarkPage(bool dark)
 {
     if (m_darkPage != dark) {
         m_darkPage = dark;
-        viewport()->update();
+        markCommentHighlightsDirty();
     }
 }
 
@@ -500,8 +609,39 @@ void PageTextEdit::setShowComments(bool show)
 {
     if (m_showComments != show) {
         m_showComments = show;
-        viewport()->update();
+        markCommentHighlightsDirty();
     }
+}
+
+void PageTextEdit::setSelectedComment(const QString &name)
+{
+    if (m_selectedComment != name) {
+        m_selectedComment = name;
+        markCommentHighlightsDirty();
+    }
+}
+
+void PageTextEdit::setFocusSelections(const QList<QTextEdit::ExtraSelection> &selections)
+{
+    m_focusSelections = selections;
+    applyExtraSelections();
+}
+
+void PageTextEdit::applyExtraSelections()
+{
+    // Comment highlights first, so Focus mode's dimming wins where they overlap.
+    // Uses the cached comment highlights (rebuilt outside painting).
+    QTextEdit::setExtraSelections(m_cachedCommentSelections + m_focusSelections);
+    viewport()->update();
+}
+
+QList<QTextEdit::ExtraSelection> PageTextEdit::commentHighlights() const
+{
+    // Outside painting only (tests, callers): bring the cache up to date first.
+    if (m_highlightsDirty) {
+        const_cast<PageTextEdit *>(this)->rebuildCommentHighlights();
+    }
+    return m_cachedCommentSelections;
 }
 
 void PageTextEdit::paintAnnotations(QPainter *p, const QRectF &docClip) const
@@ -510,20 +650,6 @@ void PageTextEdit::paintAnnotations(QPainter *p, const QRectF &docClip) const
         return;
     }
     Annotations::paint(p, document(), docClip, m_darkPage);
-}
-
-bool PageTextEdit::event(QEvent *event)
-{
-    if (event->type() == QEvent::ToolTip && m_showComments) {
-        auto *he = static_cast<QHelpEvent *>(event);
-        const QString tip = Annotations::tooltipText(Annotations::at(document(), cursorForPosition(he->pos()).position()));
-        if (!tip.isEmpty()) {
-            QToolTip::showText(he->globalPos(), tip, this);
-            return true;
-        }
-        QToolTip::hideText();
-    }
-    return QTextEdit::event(event);
 }
 
 void PageTextEdit::setTableResizeEnabled(bool on)
@@ -610,6 +736,12 @@ void PageTextEdit::paintTableResizeGuide()
 
 void PageTextEdit::paintEvent(QPaintEvent *event)
 {
+    // Paints from the cached comment highlights only: no comment parsing here.
+    const QScopedValueRollback<bool> painting(m_painting, true);
+    if (m_highlightsDirty) {
+        // Only reachable if a change happened during an earlier paint.
+        QCoreApplication::postEvent(this, new QEvent(commentHighlightsRebuildEvent()), Qt::HighEventPriority);
+    }
     if (!isZoomed()) {
         {
             QPainter p(viewport()); // under the text
@@ -624,6 +756,10 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
             const QPointF offset(horizontalScrollBar()->value(), verticalScrollBar()->value());
             p.translate(-offset);
             paintLeaders(&p, QRectF(event->rect()).translated(offset));
+            if (m_showComments) {
+                Annotations::paintSelectedUnderline(&p, document(), QRectF(event->rect()).translated(offset), m_darkPage,
+                                                    m_cachedHighlights);
+            }
         }
         paintTableResizeGuide();
         return;
@@ -643,7 +779,7 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
     if (m_caretOn && hasFocus() && (textInteractionFlags() & Qt::TextEditable)) {
         ctx.cursorPosition = textCursor().position();
     }
-    const QList<ExtraSelection> extras = extraSelections();
+    const QList<ExtraSelection> extras = extraSelections(); // focus mode + comment highlights
     for (const ExtraSelection &es : extras) {
         ctx.selections.append({es.cursor, es.format});
     }
@@ -660,6 +796,9 @@ void PageTextEdit::paintEvent(QPaintEvent *event)
     paintAnnotations(&p, ctx.clip);
     document()->documentLayout()->draw(&p, ctx);
     paintLeaders(&p, ctx.clip);
+    if (m_showComments) {
+        Annotations::paintSelectedUnderline(&p, document(), ctx.clip, m_darkPage, m_cachedHighlights);
+    }
     p.end();
     paintTableResizeGuide();
 }

@@ -17,7 +17,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.29.0 LANGUAGES CXX)
+project(zwriter VERSION 1.29.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -630,6 +630,9 @@ if(ZWRITER_BUILD_TESTS)
     src/Captions.cpp
     src/CommentsPane.cpp
     src/CommentsPane.hpp
+    src/PageWidgets.cpp
+    src/PageWidgets.hpp
+    src/TableColumns.cpp
     src/DocumentMeta.cpp
     src/DocumentIo.cpp
     src/Images.cpp

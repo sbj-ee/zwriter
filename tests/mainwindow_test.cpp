@@ -4554,6 +4554,52 @@ void testHelpGuide()
 
 // CM comments in the window (1.29.0): Insert > Comment (Ctrl+Alt+M), the pane
 // beside the page, View > Show Comments persisted, Preferences author.
+void shotComments(const QString &dir)
+{
+    for (const QString &theme : {QStringLiteral("themePaper"), QStringLiteral("themeDark")}) {
+        auto *w = new MainWindow;
+        w->resize(1300, 800);
+        w->show();
+        QApplication::processEvents();
+        for (QAction *a : w->findChildren<QAction *>()) {
+            if (a->text().contains(theme == QLatin1String("themePaper") ? QStringLiteral("Paper") : QStringLiteral("Dark room"))) {
+                a->trigger();
+            }
+        }
+        const QString odt = dir + QStringLiteral("/shot.odt");
+        {
+            QTextDocument d;
+            d.setPlainText(QStringLiteral("The quick brown fox jumps over the lazy dog.\nSecond paragraph here."));
+            QString err;
+            DocumentIo::save(&d, odt, DocumentIo::Format::Odt, &err);
+        }
+        w->openPathForTest(odt);
+        QTextEdit *ed = editorOf(*w);
+        QTextCursor c(ed->document());
+        c.setPosition(10);
+        c.setPosition(19, QTextCursor::KeepAnchor);
+        ed->setTextCursor(c);
+        const QString n1 = w->insertComment(QStringLiteral("A range comment."));
+        QTextCursor p(ed->document());
+        p.setPosition(58);
+        ed->setTextCursor(p);
+        w->insertComment(QStringLiteral("A point comment."));
+        if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_SELECTED")) {
+            w->commentsPane()->selectComment(n1);
+        } else {
+            QTextCursor z(ed->document());
+            z.setPosition(0);
+            ed->setTextCursor(z);
+        }
+        QApplication::processEvents();
+        w->grab().save(dir + QStringLiteral("/win-") + theme + QStringLiteral(".png"));
+        w->setUnsavedPromptForTest(MainWindow::UnsavedPrompt::Discard);
+        w->close();
+        delete w;
+    }
+}
+
+
 void testCommentsWindow(const QString &dir)
 {
     {
@@ -5539,6 +5585,9 @@ int main(int argc, char **argv)
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_COMMENTS")) { // quick local runs
         testCommentsWindow(dataDir.path());
         testCommentsSave(dataDir.path());
+        if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_DIR")) {
+            shotComments(qEnvironmentVariable("ZW_COMMENTS_SHOT_DIR"));
+        }
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
         return g_failures ? 1 : 0;
     }
@@ -5724,6 +5773,9 @@ int main(int argc, char **argv)
     testSettingsPersist();
     testCommentsWindow(dataDir.path());
     testCommentsSave(dataDir.path());
+    if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_DIR")) {
+        shotComments(qEnvironmentVariable("ZW_COMMENTS_SHOT_DIR"));
+    }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }
