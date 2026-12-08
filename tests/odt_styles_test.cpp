@@ -13,6 +13,7 @@
 // Run: QT_QPA_PLATFORM=offscreen ctest --output-on-failure
 #include "DocumentIo.hpp"
 #include "ZipPackage.hpp"
+#include "ParagraphStyles.hpp"
 
 #include <QApplication>
 #include <QTemporaryDir>
@@ -366,6 +367,26 @@ void testNoStyle(const QString &dir)
           "N a file without styles.xml still loads");
 }
 
+// B: a real LibreOffice file whose paragraph default-style names Liberation
+// Serif. Its Preformatted Text must still be a zwriter Code Block in the
+// monospace face (the default style must not turn code into a serif face).
+void testCodeBlock()
+{
+    const QString path = QStringLiteral(ZW_SOURCE_DIR "/tests/data/lo-code-block.odt");
+    QTextDocument d;
+    check(load(&d, path), "B the LibreOffice-made code-block ODT loads");
+    const QList<QTextBlock> bs = blocks(d);
+    check(bs.size() == 3, "B three paragraphs", QString::number(bs.size()));
+    if (bs.size() != 3) {
+        return;
+    }
+    check(ParagraphStyles::isCodeBlock(bs.at(1).blockFormat()), "B the Preformatted Text paragraph is a Code Block");
+    const QString mono = DocumentIo::monospaceFontFamilies().first();
+    check(family(bs.at(1)) == mono, "B ... in the monospace face, not the default style's serif", family(bs.at(1)));
+    check(!ParagraphStyles::isCodeBlock(bs.at(0).blockFormat()) && family(bs.at(0)) == QLatin1String("Liberation Serif"),
+          "B prose takes the default style's font", family(bs.at(0)));
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -381,6 +402,7 @@ int main(int argc, char **argv)
     testCycle(tmp.path());
     testUnits(tmp.path());
     testNoStyle(tmp.path());
+    testCodeBlock();
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

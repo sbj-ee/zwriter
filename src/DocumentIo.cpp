@@ -1224,12 +1224,6 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                     bare.align = info.align;
                     info = bare;
                 }
-                if (it.key() == ParagraphStyles::codeBlockName()) {
-                    // LibreOffice's Preformatted Text is a zwriter Code Block: its face and
-                    // size are zwriter's (the monospace chain), not the file's.
-                    info.fontFamily.clear();
-                    info.fontSize.clear();
-                }
                 styles.insert(it.key(), info);
             }
         }
@@ -1343,6 +1337,16 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
         };
         for (auto it = resolved.constBegin(); it != resolved.constEnd(); ++it) {
             apply(styles[it.key()], it.value());
+        }
+        // LibreOffice's Preformatted Text (and automatic styles based on it) is a
+        // zwriter Code Block: its face and size are zwriter's monospace chain,
+        // whatever the file's style or the document default style says.
+        for (auto it = styles.begin(); it != styles.end(); ++it) {
+            if (it.key() == ParagraphStyles::codeBlockName()
+                || it->parent == ParagraphStyles::codeBlockName()) {
+                it->fontFamily.clear();
+                it->fontSize.clear();
+            }
         }
         // The CSS for margins, indents and line spacing, in a fixed order.
         for (auto it = styles.begin(); it != styles.end(); ++it) {
