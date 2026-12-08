@@ -551,10 +551,21 @@ bool PageTextEdit::event(QEvent *event)
         const QString tip = Annotations::tooltipText(Annotations::at(document(), cursorForPosition(he->pos()).position()));
         if (!tip.isEmpty()) {
             QToolTip::showText(he->globalPos(), tip, this);
+            m_commentTooltipShown = true;
             m_spellTooltipShown = false; // the tooltip on screen is the comment's
             return true;
         }
+        // No comment here: take down a comment tooltip this editor put up, but
+        // leave a spell tooltip (handled below) or any other tooltip alone.
+        if (m_commentTooltipShown) {
+            QToolTip::hideText();
+            m_commentTooltipShown = false;
+        }
+    }
+    if (event->type() == QEvent::ToolTip && !m_showComments && m_commentTooltipShown) {
+        // Comments were switched off while their tooltip was up.
         QToolTip::hideText();
+        m_commentTooltipShown = false;
     }
     if (event->type() == QEvent::ToolTip && m_spellTooltipProvider) {
         auto *he = static_cast<QHelpEvent *>(event);
@@ -562,6 +573,7 @@ bool PageTextEdit::event(QEvent *event)
         if (!tip.isEmpty()) {
             QToolTip::showText(he->globalPos(), tip, this);
             m_spellTooltipShown = true;
+            m_commentTooltipShown = false;
             return true;
         }
         // Moved off the misspelled word: take down a spell tooltip this editor

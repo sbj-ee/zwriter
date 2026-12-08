@@ -99,6 +99,9 @@ public:
     // The tooltip the spell-check hover would show at a viewport position
     // (empty: none). Exposed for tests.
     QString spellTooltipAt(const QPoint &viewportPos) const;
+    // Which tooltip this editor last put up and has not taken down (tests).
+    bool spellTooltipShown() const { return m_spellTooltipShown; }
+    bool commentTooltipShown() const { return m_commentTooltipShown; }
 
     // Paste / drop of pictures (image data, or local image files). Returns how
     // many were inserted; problems go out through imageNote().
@@ -149,7 +152,8 @@ protected:
 
 private:
     std::function<QString(const QString &word)> m_spellTooltipProvider;
-    bool m_spellTooltipShown = false; // the tooltip on screen is a spell tooltip we showed
+    bool m_spellTooltipShown = false;   // the tooltip on screen is a spell tooltip we showed
+    bool m_commentTooltipShown = false; // the tooltip on screen is a comment tooltip we showed
     bool m_darkPage = false;
     bool m_showComments = true;
     QString m_selectedComment;

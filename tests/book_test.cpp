@@ -1137,6 +1137,30 @@ void openBookTests()
         }
     }
 
+    // A chain of dangling links: link1 -> link2 -> link3 -> missing folder.
+    {
+        BookSidebar chain;
+        const QString gone = tmp.path() + "/ChainGone/Book";
+        const QString l3 = tmp.path() + "/ChainLink3";
+        const QString l2 = tmp.path() + "/ChainLink2";
+        const QString l1 = tmp.path() + "/ChainLink1";
+        if (QFile::link(gone, l3) && QFile::link(l3, l2) && QFile::link(l2, l1)) {
+            chain.setRecentBooks({l1, gone});
+            check(chain.recentBooks().size() == 1, "K  a chain of three dangling links and its missing target are one recent book",
+                  chain.recentBooks().join(","));
+            chain.setRecentBooks({l1, l2, l3, gone});
+            check(chain.recentBooks().size() == 1, "K  ... every link in the chain too", chain.recentBooks().join(","));
+        }
+        // A cycle of dangling links ends (does not hang) and stays one entry each way.
+        const QString c1 = tmp.path() + "/CycleA";
+        const QString c2 = tmp.path() + "/CycleB";
+        if (QFile::link(c2, c1) && QFile::link(c1, c2)) {
+            chain.setRecentBooks({c1, c2});
+            check(chain.recentBooks().size() >= 1 && chain.recentBooks().size() <= 2,
+                  "K  a cycle of dangling links does not hang", chain.recentBooks().join(","));
+        }
+    }
+
     // Persistence through the settings (isolated by main()): a fresh sidebar, as
     // after a restart, shows the same outside book, also with another library.
     side->openBook(outside);

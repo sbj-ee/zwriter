@@ -4,6 +4,7 @@
 // stands in for it and counts its calls.
 #include "PageWidgets.hpp"
 #include "SpellChecker.hpp"
+#include "Annotations.hpp"
 #include "SpellTooltip.hpp"
 #include "WritingHighlighter.hpp"
 
@@ -297,6 +298,72 @@ static void editorTests()
     check(edit.spellTooltipAt(viewportPointFor(edit, teh + 1)).isEmpty(), "E6 spell check off: nothing");
 }
 
+
+static void sendTip(PageTextEdit &edit, const QPoint &viewportPos)
+{
+    QHelpEvent help(QEvent::ToolTip, viewportPos, edit.viewport()->mapToGlobal(viewportPos));
+    QApplication::sendEvent(edit.viewport(), &help);
+}
+
+// Ownership of the tooltip: each branch takes down only the tooltip it put up.
+static void ownershipTests()
+{
+    FakeDict dict;
+    SpellChecker checker;
+    checker.setBackendForTest([&](const QString &w) { return dict.spell(w); },
+                              [&](const QString &w) { return dict.suggest(w); });
+    PageTextEdit edit;
+    edit.resize(600, 300);
+    edit.setPlainText(QStringLiteral("Say teh word here and more words"));
+    edit.show();
+    QApplication::processEvents();
+    WritingHighlighter hl(edit.document());
+    hl.setMisspelledFunction([&](const QString &w) { return !dict.spell(w); });
+    hl.refreshAll();
+    QApplication::processEvents();
+    edit.setSpellTooltipProvider([&](const QString &w) { return checker.tooltipFor(w); });
+
+    const QString text = edit.document()->firstBlock().text();
+    const int teh = int(text.indexOf(QLatin1String("teh")));
+    const int word = int(text.indexOf(QLatin1String("word")));
+    const int more = int(text.indexOf(QLatin1String("more")));
+    // A comment on "more" (a correct word).
+    QTextCursor c(edit.document());
+    c.setPosition(more);
+    c.setPosition(more + 4, QTextCursor::KeepAnchor);
+    const QString name = Annotations::insertComment(&c, QStringLiteral("Reviewer"), QStringLiteral("A comment"));
+    QApplication::processEvents();
+    check(!name.isEmpty(), "O0 comment inserted");
+
+    const QPoint pTeh = viewportPointFor(edit, teh + 1);
+    const QPoint pWord = viewportPointFor(edit, word + 1);
+    const QPoint pMore = viewportPointFor(edit, more + 1);
+
+    sendTip(edit, pTeh);
+    check(edit.spellTooltipShown() && !edit.commentTooltipShown(), "O1 spell tooltip up on the misspelled word");
+    sendTip(edit, pWord);
+    check(!edit.spellTooltipShown() && !edit.commentTooltipShown(), "O2 moved to a plain word: the spell tooltip is taken down");
+
+    sendTip(edit, pMore);
+    check(edit.commentTooltipShown() && !edit.spellTooltipShown(), "O3 comment tooltip up on the commented word");
+    sendTip(edit, pWord);
+    check(!edit.commentTooltipShown() && !edit.spellTooltipShown(), "O4 moved to a plain word: the comment tooltip is taken down");
+
+    sendTip(edit, pTeh);
+    sendTip(edit, pMore);
+    check(edit.commentTooltipShown() && !edit.spellTooltipShown(), "O5 comment tooltip replaces the spell tooltip");
+    sendTip(edit, pTeh);
+    check(edit.spellTooltipShown() && !edit.commentTooltipShown(), "O6 spell tooltip replaces the comment tooltip");
+
+    // Comments switched off while their tooltip is up.
+    sendTip(edit, pMore);
+    edit.setShowComments(false);
+    sendTip(edit, pWord);
+    check(!edit.commentTooltipShown(), "O7 comments off: their tooltip is taken down");
+    edit.setShowComments(true);
+    QToolTip::hideText();
+}
+
 int main(int argc, char **argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -310,6 +377,7 @@ int main(int argc, char **argv)
     textTests();
     checkerTests();
     editorTests();
+    ownershipTests();
     std::printf(g_failures ? "FAILED (%d failures)\n" : "OK (0 failures)\n", g_failures);
     return g_failures ? 1 : 0;
 }
