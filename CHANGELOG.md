@@ -21,6 +21,16 @@ Open a book from any folder.
   (book.json)" filter), from the command line (`zwriter path/to/book.json`, or the book's folder),
   from the OS, and from Open Recent. Nothing is opened in the editor and the document you are
   working on is not touched.
+- **Named paragraph styles are read from `styles.xml`** (LibreOffice files). An imported ODT used to
+  take paragraph margins, indents and line spacing only from the automatic styles in `content.xml`,
+  and only the alignment from named styles, so paragraphs in styles such as *Text body* or *Heading 1*
+  looked cramped and lost the fonts they inherit. Now the top and bottom margins, the left, right and
+  first-line indents, the line spacing (a percentage or a length) and the font family, size (also in
+  percent of the parent's), weight and italic come from the named style, followed through
+  `style:parent-style-name` to *Standard* and the document's default style, with the paragraph's own
+  (automatic) style winning. Lengths in cm, mm, in, pt and pc are understood, and a style that is its
+  own ancestor cannot hang the import. LibreOffice's *Preformatted Text* still opens as zwriter's Code
+  Block in the monospace face.
 
 ## [1.29.1] — 2026-12-07
 

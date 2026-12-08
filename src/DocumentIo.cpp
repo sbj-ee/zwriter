@@ -1224,6 +1224,12 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                     bare.align = info.align;
                     info = bare;
                 }
+                if (it.key() == ParagraphStyles::codeBlockName()) {
+                    // LibreOffice's Preformatted Text is a zwriter Code Block: its face and
+                    // size are zwriter's (the monospace chain), not the file's.
+                    info.fontFamily.clear();
+                    info.fontSize.clear();
+                }
                 styles.insert(it.key(), info);
             }
         }

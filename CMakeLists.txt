@@ -600,6 +600,28 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME codeblock COMMAND codeblock_test)
   set_tests_properties(codeblock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # Named styles (1.30.0): paragraph margins, indents, line spacing and fonts from
+  # styles.xml through the parent chain; a LibreOffice-made fixture and hand-built files.
+  add_executable(odt_styles_test
+    tests/odt_styles_test.cpp
+    src/DocumentMeta.cpp
+    src/DocumentIo.cpp
+    src/Annotations.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/PrintLayout.cpp
+    src/WritingHighlighter.cpp
+    src/MarkdownSyntax.cpp
+    src/Theme.cpp
+  )
+  target_include_directories(odt_styles_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
+  target_compile_definitions(odt_styles_test PRIVATE ZW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(odt_styles_test PRIVATE Qt6::Widgets)
+  add_test(NAME odt_styles COMMAND odt_styles_test)
+  set_tests_properties(odt_styles PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   # Comments (1.28.1): office:annotation / annotation-end survive open and save.
   add_executable(annotations_test
     tests/annotations_test.cpp
