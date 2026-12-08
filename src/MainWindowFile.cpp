@@ -213,6 +213,10 @@ void MainWindow::openRecentFile()
                              QStringLiteral("File no longer exists:\n%1").arg(path));
         return;
     }
+    if (BookSidebar::isManifestPath(path)) { // opened as text before 1.30.0
+        openBookPath(path);
+        return;
+    }
     if (!maybeSave()) {
         return;
     }
@@ -727,6 +731,16 @@ bool MainWindow::openPath(const QString &path)
 void MainWindow::openExternalFile(const QString &path)
 {
     const QFileInfo info(path);
+    // A book.json, or a folder holding one, is a book: it opens in the Book
+    // sidebar (no document is replaced, so no unsaved-changes prompt).
+    if ((info.isFile() && BookSidebar::isManifestPath(path))
+        || (info.isDir() && BookManifest::exists(info.absoluteFilePath()))) {
+        if (openBookPath(info.absoluteFilePath())) {
+            raise();
+            activateWindow();
+        }
+        return;
+    }
     if (!info.isFile() || !info.isReadable()) {
         QMessageBox::warning(this, QStringLiteral("Open failed"),
                              QStringLiteral("Could not open “%1”: it is not a readable file.")
@@ -908,7 +922,9 @@ QString MainWindow::runOpenDocumentDialog()
     setupNativeFileDialog(dlg);
     dlg.setAcceptMode(QFileDialog::AcceptOpen);
     dlg.setFileMode(QFileDialog::ExistingFile);
-    dlg.setNameFilters(DocumentIo::openFilter().split(QStringLiteral(";;")));
+    QStringList filters = DocumentIo::openFilter().split(QStringLiteral(";;"));
+    filters.insert(filters.size() - 1, QStringLiteral("Book (book.json)")); // before All Files
+    dlg.setNameFilters(filters);
     dlg.selectNameFilter(m_markdownMode ? QStringLiteral("Markdown (*.md *.markdown)")
                                         : QStringLiteral("OpenDocument Text (*.odt)"));
     dlg.setDirectory(openStartDir());
@@ -961,7 +977,7 @@ void MainWindow::fileOpen()
     if (path.isEmpty()) {
         return;
     }
-    openPath(path);
+    openDocumentOrBook(path, false); // already asked about unsaved changes above
 }
 
 void MainWindow::fileSave()

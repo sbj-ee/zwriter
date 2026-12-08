@@ -3,6 +3,25 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.30.0] — 2026-12-07
+
+Open a book from any folder.
+
+- **File → Open Book…** takes any folder that holds a `book.json`, wherever it is (for example in a
+  synced folder), and shows it in the Book sidebar. The book no longer has to be a subfolder of the
+  library folder. A folder with no `book.json` gets a clear message instead. The picker's **Open
+  Book…** entry, the sidebar's **Open Book…** button and its right-click menu do the same.
+- **Recent books.** Opened books are remembered (File → Open Recent Book, and in the Book picker after
+  the library's own books) and come back after a restart, also when the library folder is set to
+  something else. A book whose folder or `book.json` is gone is shown as "(missing)" instead of
+  being dropped, since a drive may only be unplugged; **Remove from Recent Books** (or File → Open
+  Recent Book → Clear Recent Books) forgets it. A book that is also a subfolder of the library
+  (even through a symbolic link) is listed once.
+- **A `book.json` opens as a book, not as text** from File → Open (which now also offers a "Book
+  (book.json)" filter), from the command line (`zwriter path/to/book.json`, or the book's folder),
+  from the OS, and from Open Recent. Nothing is opened in the editor and the document you are
+  working on is not touched.
+
 ## [1.29.1] — 2026-12-07
 
 Comments polish (macOS light theme).

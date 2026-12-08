@@ -35,6 +35,18 @@
 
 namespace {
 constexpr int PathRole = Qt::UserRole + 1;
+// Picker entry that asks for the Open Book… dialog (its data is empty, like
+// "New Book…").
+constexpr int OpenBookRole = Qt::UserRole + 30;
+
+// Same folder, however it was spelled: symlinks resolved (a folder that is
+// gone compares by its cleaned absolute path).
+QString sameFolderKey(const QString &dir)
+{
+    const QFileInfo info(dir);
+    const QString canonical = info.canonicalFilePath();
+    return canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : canonical;
+}
 }
 
 // The open chapter gets an accent bar at its left edge and bold text; the
@@ -105,10 +117,15 @@ BookSidebar::BookSidebar(QWidget *parent)
     m_picker->setToolTip(QStringLiteral("Choose a book"));
     connect(m_picker, &QComboBox::activated, this, [this](int i) {
         const QString key = m_picker->itemData(i).toString();
-        if (key.isEmpty()) { // the "New Book…" entry
+        if (key.isEmpty()) { // the "Open Book…" or "New Book…" entry
+            const bool open = m_picker->itemData(i, OpenBookRole).toBool();
             const int cur = m_picker->findData(m_current);
             m_picker->setCurrentIndex(cur >= 0 ? cur : 0);
-            chooseNewBook();
+            if (open) {
+                emit openBookRequested();
+            } else {
+                chooseNewBook();
+            }
             return;
         }
         selectBook(key);
@@ -172,6 +189,21 @@ BookSidebar::BookSidebar(QWidget *parent)
         "Write book.json in a subfolder, listing its .md / .txt / .odt files in name order"));
     connect(m_createButton, &QPushButton::clicked, this, &BookSidebar::chooseNewBook);
     hint->addWidget(m_createButton, 0, Qt::AlignLeft);
+    m_openBookButton = new QPushButton(QStringLiteral("Open Book…"), m_hintBox);
+    m_openBookButton->setObjectName(QStringLiteral("bookOpen"));
+    m_openBookButton->setToolTip(
+        QStringLiteral("Open a book from any folder that holds a book.json"));
+    connect(m_openBookButton, &QPushButton::clicked, this, &BookSidebar::openBookRequested);
+    hint->addWidget(m_openBookButton, 0, Qt::AlignLeft);
+    m_forgetBookButton = new QPushButton(QStringLiteral("Remove from Recent Books"), m_hintBox);
+    m_forgetBookButton->setObjectName(QStringLiteral("bookForget"));
+    m_forgetBookButton->setToolTip(QStringLiteral("Forget this book's folder; nothing on disk is touched"));
+    connect(m_forgetBookButton, &QPushButton::clicked, this, [this]() {
+        if (isOutsideKey(m_current)) {
+            removeRecentBook(m_current);
+        }
+    });
+    hint->addWidget(m_forgetBookButton, 0, Qt::AlignLeft);
     m_chooseFolderButton = new QPushButton(QStringLiteral("Choose Library Folder…"), m_hintBox);
     m_chooseFolderButton->setObjectName(QStringLiteral("bookChooseFolder"));
     connect(m_chooseFolderButton, &QPushButton::clicked, this,
@@ -313,11 +345,13 @@ QSize BookSidebar::sizeHint() const
 
 QString BookSidebar::currentBookKey() { return QStringLiteral("book/current"); }
 QString BookSidebar::visibleKey() { return QStringLiteral("book/visible"); }
+QString BookSidebar::recentBooksKey() { return QStringLiteral("book/recent"); }
 
 BookSidebar::Settings BookSidebar::loadSettings()
 {
     QSettings s;
-    return {s.value(currentBookKey()).toString(), s.value(visibleKey(), false).toBool()};
+    return {s.value(currentBookKey()).toString(), s.value(visibleKey(), false).toBool(),
+            s.value(recentBooksKey()).toStringList()};
 }
 
 void BookSidebar::saveSettings(const Settings &settings)
@@ -325,6 +359,7 @@ void BookSidebar::saveSettings(const Settings &settings)
     QSettings s;
     s.setValue(currentBookKey(), settings.currentBook);
     s.setValue(visibleKey(), settings.visible);
+    s.setValue(recentBooksKey(), settings.recent);
 }
 
 int BookSidebar::currentRow() const
@@ -350,10 +385,31 @@ void BookSidebar::setRootPath(const QString &path)
     const bool usable = !path.isEmpty() && QFileInfo(path).isDir();
     m_root = usable ? QDir::cleanPath(QFileInfo(path).absoluteFilePath()) : QString();
     scanBooks();
-    if (!m_books.contains(m_current)) {
-        m_current = m_books.isEmpty() ? QString() : m_books.first();
-    }
+    ensureCurrent();
     loadCurrent();
+}
+
+// The shown book must be a library book or a listed outside book; else the
+// first library book, else the first outside book that is still there.
+void BookSidebar::ensureCurrent()
+{
+    if (m_books.contains(m_current) || m_outside.contains(m_current)) {
+        return;
+    }
+    m_current = m_books.isEmpty() ? QString() : m_books.first();
+    if (m_current.isEmpty()) {
+        for (const QString &dir : m_outside) {
+            if (BookManifest::exists(dir)) {
+                m_current = dir;
+                break;
+            }
+        }
+    }
+}
+
+QString BookSidebar::bookDirFor(const QString &key) const
+{
+    return isOutsideKey(key) ? key : QDir(m_root).filePath(key);
 }
 
 void BookSidebar::scanBooks()
@@ -368,18 +424,199 @@ void BookSidebar::scanBooks()
         }
         std::sort(m_books.begin(), m_books.end(), &BookManifest::naturalLess);
     }
+    // Recent books that are not already in the list as a library book.
+    m_outside.clear();
+    QSet<QString> inLibrary;
+    for (const QString &sub : std::as_const(m_books)) {
+        inLibrary.insert(sameFolderKey(QDir(m_root).filePath(sub)));
+    }
+    for (const QString &dir : std::as_const(m_recent)) {
+        if (!inLibrary.contains(sameFolderKey(dir))) {
+            m_outside << dir;
+        }
+    }
     const QSignalBlocker block(m_picker);
     m_picker->clear();
-    for (const QString &sub : m_books) {
+    for (const QString &sub : std::as_const(m_books)) {
         BookManifest b;
         b.load(QDir(m_root).filePath(sub));
         m_picker->addItem(b.title().trimmed().isEmpty() ? sub : b.title(), sub);
         m_picker->setItemData(m_picker->count() - 1, sub, Qt::ToolTipRole);
     }
-    if (!m_books.isEmpty()) {
+    if (!m_books.isEmpty() && !m_outside.isEmpty()) {
         m_picker->insertSeparator(m_picker->count());
-        m_picker->addItem(QStringLiteral("New Book…"), QString());
     }
+    for (const QString &dir : std::as_const(m_outside)) {
+        const QString title = recentBookTitle(dir);
+        const bool missing = recentBookMissing(dir);
+        m_picker->addItem(missing ? title + QStringLiteral(" (missing)") : title, dir);
+        m_picker->setItemData(m_picker->count() - 1,
+                              QDir::toNativeSeparators(dir)
+                                  + (missing ? QStringLiteral("\nbook.json not found") : QString()),
+                              Qt::ToolTipRole);
+    }
+    if (!m_books.isEmpty() || !m_outside.isEmpty()) {
+        m_picker->insertSeparator(m_picker->count());
+        m_picker->addItem(QStringLiteral("Open Book…"), QString());
+        m_picker->setItemData(m_picker->count() - 1, true, OpenBookRole);
+        if (!m_root.isEmpty()) {
+            m_picker->addItem(QStringLiteral("New Book…"), QString());
+        }
+    }
+}
+
+QString BookSidebar::recentBookTitle(const QString &folder)
+{
+    BookManifest b;
+    b.load(folder);
+    const QString name = QFileInfo(folder).fileName();
+    return b.title().trimmed().isEmpty() ? (name.isEmpty() ? folder : name) : b.title();
+}
+
+bool BookSidebar::recentBookMissing(const QString &folder)
+{
+    return !BookManifest::exists(folder);
+}
+
+bool BookSidebar::isManifestPath(const QString &path)
+{
+    return !path.isEmpty() && QFileInfo(path).fileName() == BookManifest::fileName();
+}
+
+QString BookSidebar::bookFolderFor(const QString &path, QString *error)
+{
+    const auto fail = [error](const QString &why) {
+        if (error) {
+            *error = why;
+        }
+        return QString();
+    };
+    const QString trimmed = path.trimmed();
+    if (trimmed.isEmpty()) {
+        return fail(QStringLiteral("No folder was chosen."));
+    }
+    const QFileInfo info(trimmed);
+    const QString shown = QDir::toNativeSeparators(QDir::cleanPath(info.absoluteFilePath()));
+    QString dir;
+    if (info.isDir()) {
+        dir = QDir::cleanPath(info.absoluteFilePath());
+    } else if (info.isFile()) {
+        if (!isManifestPath(trimmed)) {
+            return fail(QStringLiteral("%1 is not a book.json file. Choose a book's folder, or its "
+                                       "book.json.")
+                            .arg(shown));
+        }
+        dir = QDir::cleanPath(info.absoluteDir().absolutePath());
+    } else {
+        return fail(QStringLiteral("%1 does not exist.").arg(shown));
+    }
+    if (!BookManifest::exists(dir)) {
+        return fail(QStringLiteral("There is no book.json in %1.\n\nChoose the folder that holds a "
+                                   "book's book.json, or use New Book… to start a book.")
+                        .arg(QDir::toNativeSeparators(dir)));
+    }
+    return dir;
+}
+
+void BookSidebar::rememberRecent(const QString &folder)
+{
+    const QString same = sameFolderKey(folder);
+    for (int i = int(m_recent.size()) - 1; i >= 0; --i) {
+        if (sameFolderKey(m_recent.at(i)) == same) {
+            m_recent.removeAt(i);
+        }
+    }
+    m_recent.prepend(folder);
+    while (m_recent.size() > kMaxRecentBooks) {
+        m_recent.removeLast();
+    }
+}
+
+bool BookSidebar::openBook(const QString &path, QString *error)
+{
+    const QString dir = bookFolderFor(path, error);
+    if (dir.isEmpty()) {
+        return false;
+    }
+    rememberRecent(dir);
+    scanBooks();
+    // A subfolder of the library (also by another spelling, such as a symlink)
+    // is the library's own book: show that one, not a second copy.
+    const QString same = sameFolderKey(dir);
+    QString key = dir;
+    for (const QString &sub : std::as_const(m_books)) {
+        if (sameFolderKey(QDir(m_root).filePath(sub)) == same) {
+            key = sub;
+            break;
+        }
+    }
+    const bool changed = key != m_current;
+    m_current = key;
+    loadCurrent();
+    if (changed) {
+        emit currentBookChanged(m_current);
+    }
+    emit recentBooksChanged();
+    return true; // an unreadable book.json is shown with its error, as for a library book
+}
+
+void BookSidebar::setRecentBooks(const QStringList &folders)
+{
+    m_recent.clear();
+    for (const QString &f : folders) {
+        if (f.isEmpty() || !QDir::isAbsolutePath(f)) {
+            continue;
+        }
+        const QString clean = QDir::cleanPath(f);
+        const QString same = sameFolderKey(clean);
+        bool dup = false;
+        for (const QString &have : std::as_const(m_recent)) {
+            dup = dup || sameFolderKey(have) == same;
+        }
+        if (!dup && m_recent.size() < kMaxRecentBooks) {
+            m_recent << clean;
+        }
+    }
+    scanBooks();
+}
+
+void BookSidebar::removeRecentBook(const QString &folder)
+{
+    const QString same = sameFolderKey(folder);
+    bool removed = false;
+    for (int i = int(m_recent.size()) - 1; i >= 0; --i) {
+        if (sameFolderKey(m_recent.at(i)) == same) {
+            m_recent.removeAt(i);
+            removed = true;
+        }
+    }
+    if (!removed) {
+        return;
+    }
+    scanBooks();
+    const QString before = m_current;
+    ensureCurrent();
+    loadCurrent();
+    if (m_current != before) {
+        emit currentBookChanged(m_current);
+    }
+    emit recentBooksChanged();
+}
+
+void BookSidebar::clearRecentBooks()
+{
+    if (m_recent.isEmpty()) {
+        return;
+    }
+    m_recent.clear();
+    scanBooks();
+    const QString before = m_current;
+    ensureCurrent();
+    loadCurrent();
+    if (m_current != before) {
+        emit currentBookChanged(m_current);
+    }
+    emit recentBooksChanged();
 }
 
 QStringList BookSidebar::candidateFolders() const
@@ -397,13 +634,13 @@ QStringList BookSidebar::candidateFolders() const
     return out;
 }
 
-bool BookSidebar::selectBook(const QString &subfolder)
+bool BookSidebar::selectBook(const QString &key)
 {
-    if (!m_books.contains(subfolder)) {
+    if (!m_books.contains(key) && !m_outside.contains(key)) {
         return false;
     }
-    if (subfolder != m_current) {
-        m_current = subfolder;
+    if (key != m_current) {
+        m_current = key;
         loadCurrent();
         emit currentBookChanged(m_current);
     }
@@ -416,7 +653,7 @@ void BookSidebar::loadCurrent()
     m_book = BookManifest();
     m_hasBook = false;
     if (!m_current.isEmpty()) {
-        const QString dir = QDir(m_root).filePath(m_current);
+        const QString dir = bookDirFor(m_current);
         QString err;
         m_hasBook = m_book.load(dir, &err);
         if (!m_hasBook) {
@@ -502,12 +739,20 @@ void BookSidebar::rebuild(int selectRow)
     updateHeader();
 }
 
+QString BookSidebar::currentDisplayName() const
+{
+    return isOutsideKey(m_current) ? QDir::toNativeSeparators(m_current) : m_current;
+}
+
 void BookSidebar::updateHeader()
 {
     const bool library = !m_root.isEmpty();
-    m_picker->setVisible(!m_books.isEmpty());
-    m_title->setVisible(m_books.isEmpty());
-    m_picker->setToolTip(QStringLiteral("Choose a book (or New Book…)\n%1").arg(m_book.bookDir()));
+    const bool outside = isOutsideKey(m_current);
+    const bool pickable = !m_books.isEmpty() || !m_outside.isEmpty();
+    const bool gone = outside && !m_hasBook && m_lastError.isEmpty(); // folder or book.json is missing
+    m_picker->setVisible(pickable);
+    m_title->setVisible(!pickable);
+    m_picker->setToolTip(QStringLiteral("Choose a book, or Open Book… / New Book…\n%1").arg(m_book.bookDir()));
     m_addButton->setEnabled(m_hasBook);
     m_newButton->setEnabled(library);
     m_addButton->setVisible(m_hasBook);
@@ -515,19 +760,28 @@ void BookSidebar::updateHeader()
     m_view->setVisible(m_hasBook && m_book.count() > 0);
     m_footer->setVisible(m_hasBook);
     m_hintBox->setVisible(!m_hasBook);
-    m_createButton->setVisible(library && m_lastError.isEmpty());
-    m_chooseFolderButton->setVisible(!library);
-    if (!library) {
-        m_hint->setText(QStringLiteral("Choose a library folder first. Each book is a subfolder of "
-                                       "it with its own book.json."));
+    m_createButton->setVisible(library && m_lastError.isEmpty() && !gone);
+    m_chooseFolderButton->setVisible(!library && m_current.isEmpty());
+    m_openBookButton->setVisible(true);
+    m_forgetBookButton->setVisible(gone);
+    if (gone) {
+        m_hint->setText(QStringLiteral("%1 is missing: its folder or its book.json cannot be found. "
+                                       "If it is on a drive that is not connected, connect it and "
+                                       "pick the book again; otherwise remove it from the recent books.")
+                            .arg(currentDisplayName()));
     } else if (!m_lastError.isEmpty()) {
         m_hint->setText(QStringLiteral("%1/book.json could not be read (%2). It was left as it is; "
                                        "fix or remove it to continue.")
-                            .arg(m_current, m_lastError));
+                            .arg(currentDisplayName(), m_lastError));
+    } else if (!library) {
+        m_hint->setText(QStringLiteral("Open a book from any folder that holds a book.json, or choose "
+                                       "a library folder first: each book in a library is a subfolder "
+                                       "of it with its own book.json."));
     } else {
         m_hint->setText(QStringLiteral("No books in %1 yet. A book is a subfolder with its own "
                                        "book.json; New Book… writes one, listing the subfolder's "
-                                       ".md, .txt and .odt files in name order.")
+                                       ".md, .txt and .odt files in name order. A book stored "
+                                       "somewhere else opens with Open Book….")
                             .arg(QFileInfo(m_root).fileName()));
     }
     if (m_hasBook) {
@@ -678,7 +932,7 @@ int BookSidebar::addChapters(const QStringList &paths)
     }
     if (!refused.isEmpty()) {
         emit message(QStringLiteral("Not added (chapters must be .md / .txt / .odt files inside %1): %2")
-                         .arg(m_current, refused.join(QStringLiteral(", "))));
+                         .arg(currentDisplayName(), refused.join(QStringLiteral(", "))));
     }
     if (added > 0) {
         commit(last);
@@ -811,6 +1065,8 @@ QMenu *BookSidebar::buildContextMenu(int row)
     menu->addSeparator();
     menu->addAction(QStringLiteral("New Book…"), this, &BookSidebar::chooseNewBook)
         ->setEnabled(!m_root.isEmpty());
+    menu->addAction(QStringLiteral("Open Book…"), this, &BookSidebar::openBookRequested)
+        ->setToolTip(QStringLiteral("Open a book from any folder that holds a book.json"));
     menu->addAction(QStringLiteral("Insert/Update Table of Contents"), this, &BookSidebar::tocRequested)
         ->setEnabled(m_hasBook);
     QAction *renumber = menu->addAction(QStringLiteral("Renumber Files…"), this, [this]() { renumberFiles(); });
