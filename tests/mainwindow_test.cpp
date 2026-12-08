@@ -5631,6 +5631,9 @@ void testOpenBook(const QString &dir)
             ModalAnswer<QFileDialog> pick([&](QFileDialog *d) {
                 chosenMode = QString::number(int(d->fileMode()));
                 d->selectFile(outside);
+                if (auto *name = d->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))) {
+                    name->setText(outside);
+                }
                 QMetaObject::invokeMethod(d, "accept");
             });
             openBook->trigger();
@@ -5656,6 +5659,9 @@ void testOpenBook(const QString &dir)
             auto answer = warned(&text);
             ModalAnswer<QFileDialog> pick([&](QFileDialog *d) {
                 d->selectFile(plain);
+                if (auto *name = d->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))) {
+                    name->setText(plain);
+                }
                 QMetaObject::invokeMethod(d, "accept");
             });
             openBook->trigger();
@@ -5675,6 +5681,10 @@ void testOpenBook(const QString &dir)
                 filters = d->nameFilters();
                 d->selectNameFilter(QStringLiteral("All Files (*)"));
                 d->selectFile(manifest);
+                // A full path in the name box: the dialog's folder changes lazily.
+                if (auto *name = d->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))) {
+                    name->setText(manifest);
+                }
                 QMetaObject::invokeMethod(d, "accept");
             });
             QMetaObject::invokeMethod(w.get(), "fileOpen");
