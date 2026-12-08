@@ -163,6 +163,8 @@ add_executable(zwriter
   src/HeaderFooterDialog.cpp
   src/HeaderFooterDialog.hpp
   src/SpellChecker.cpp
+  src/SpellTooltip.cpp
+  src/SpellTooltip.hpp
   src/SpellChecker.hpp
   src/WritingHighlighter.cpp
   src/WritingHighlighter.hpp
@@ -643,6 +645,31 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME annotations COMMAND annotations_test)
   set_tests_properties(annotations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # Spell-check hover tooltip (1.30.0): suggestion cache, tooltip text, and the
+  # editor's hit test. A test backend stands in for Hunspell.
+  add_executable(spell_tooltip_test
+    tests/spell_tooltip_test.cpp
+    src/SpellChecker.cpp
+    src/SpellTooltip.cpp
+    src/PageWidgets.cpp
+    src/TableColumns.cpp
+    src/WritingHighlighter.cpp
+    src/MarkdownSyntax.cpp
+    src/Annotations.cpp
+    src/DocumentIo.cpp
+    src/DocumentMeta.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/PrintLayout.cpp
+    src/Theme.cpp
+  )
+  target_include_directories(spell_tooltip_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
+  target_link_libraries(spell_tooltip_test PRIVATE Qt6::Widgets)
+  add_test(NAME spell_tooltip COMMAND spell_tooltip_test)
+  set_tests_properties(spell_tooltip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_STYLE_OVERRIDE=Fusion")
+
   # Editing comments (1.29.0): insert, edit, reply, resolve, delete, the pane.
   add_executable(comments_test
     tests/comments_test.cpp
@@ -653,6 +680,7 @@ if(ZWRITER_BUILD_TESTS)
     src/CommentsPane.cpp
     src/CommentsPane.hpp
     src/PageWidgets.cpp
+    src/SpellTooltip.cpp
     src/PageWidgets.hpp
     src/TableColumns.cpp
     src/DocumentMeta.cpp

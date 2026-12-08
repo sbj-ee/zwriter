@@ -88,6 +88,18 @@ public:
 
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 
+    // Spell-check hover tooltip (1.30.0). Called only for a QEvent::ToolTip
+    // (Qt sends it after the pointer rests, so never on every mouse move) at a
+    // character that carries the spell-check underline. Returns the tooltip
+    // text, or empty for none. The comment tooltip wins when both apply.
+    void setSpellTooltipProvider(std::function<QString(const QString &word)> provider)
+    {
+        m_spellTooltipProvider = std::move(provider);
+    }
+    // The tooltip the spell-check hover would show at a viewport position
+    // (empty: none). Exposed for tests.
+    QString spellTooltipAt(const QPoint &viewportPos) const;
+
     // Paste / drop of pictures (image data, or local image files). Returns how
     // many were inserted; problems go out through imageNote().
     int insertImagesFromMimeData(const QMimeData *source);
@@ -136,6 +148,7 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
 
 private:
+    std::function<QString(const QString &word)> m_spellTooltipProvider;
     bool m_darkPage = false;
     bool m_showComments = true;
     QString m_selectedComment;

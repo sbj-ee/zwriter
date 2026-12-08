@@ -31,6 +31,14 @@ Open a book from any folder.
   (automatic) style winning. Lengths in cm, mm, in, pt and pc are understood, and a style that is its
   own ancestor cannot hang the import. LibreOffice's *Preformatted Text* still opens as zwriter's Code
   Block in the monospace face.
+- **Hovering a misspelled word shows suggestions.** When the pointer rests on a word with a
+  spell-check underline, a tooltip lists the top suggestions (up to five, for example
+  "Suggestions: the, ten, tech"), or "No suggestions". Right-click is still how a suggestion is
+  applied. The tooltip is only worked out when Qt asks for it (after the pointer rests), never on
+  every mouse move, and the suggestions for a word are cached, so Hunspell is asked once per word.
+  The cache is cleared when a word is added to the dictionary or ignored and when spell check is
+  turned on or off. Words without the underline (correct words, code blocks, Markdown code) and
+  spell check turned off show nothing. A comment tooltip takes precedence where both apply.
 
 ## [1.29.1] — 2026-12-07
 

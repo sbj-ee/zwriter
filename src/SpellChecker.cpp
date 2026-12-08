@@ -87,7 +87,35 @@ QString SpellChecker::dictionaryId() const
 
 void SpellChecker::setEnabled(bool enabled)
 {
+    if (m_enabled != enabled) {
+        m_suggestionCache.clear();
+    }
     m_enabled = enabled;
+}
+
+void SpellChecker::setBackendForTest(SpellFn spell, SuggestFn suggest)
+{
+    m_testSpell = std::move(spell);
+    m_testSuggest = std::move(suggest);
+    m_suggestionCache.clear();
+}
+
+QString SpellChecker::tooltipFor(const QString &word)
+{
+    if (!m_enabled) {
+        return {};
+    }
+    if (!m_testSpell && !isAvailable()) {
+        return {};
+    }
+    const QString w = normalizeWord(word);
+    if (w.isEmpty() || isCorrect(w)) {
+        return {};
+    }
+    const QStringList tips = m_suggestionCache.get(w, [this](const QString &key) {
+        return suggestions(key, SpellTooltip::kMaxSuggestions);
+    });
+    return SpellTooltip::formatSuggestions(tips);
 }
 
 QString SpellChecker::normalizeWord(const QString &word)
@@ -118,6 +146,9 @@ bool SpellChecker::isCorrect(const QString &word) const
     if (m_ignored.contains(w.toLower())) {
         return true;
     }
+    if (m_testSpell) {
+        return m_testSpell(w);
+    }
 #ifdef ZWRITER_HAS_HUNSPELL
     if (!m_hunspell) {
         return true;
@@ -133,6 +164,12 @@ bool SpellChecker::isCorrect(const QString &word) const
 QStringList SpellChecker::suggestions(const QString &word, int maxSuggestions) const
 {
     QStringList out;
+    if (m_testSuggest) {
+        if (!m_enabled) {
+            return out;
+        }
+        return m_testSuggest(normalizeWord(word)).mid(0, qMax(0, maxSuggestions));
+    }
 #ifdef ZWRITER_HAS_HUNSPELL
     if (!m_hunspell || !m_enabled) {
         return out;
@@ -158,6 +195,7 @@ void SpellChecker::ignoreWord(const QString &word)
     const QString w = normalizeWord(word);
     if (!w.isEmpty()) {
         m_ignored.insert(w.toLower());
+        m_suggestionCache.clear();
     }
 }
 
@@ -174,6 +212,7 @@ void SpellChecker::addToUserDictionary(const QString &word)
     }
 #endif
     m_ignored.remove(w.toLower()); // no longer merely ignored
+    m_suggestionCache.clear();
     appendUserDictionary(w);
 }
 

@@ -419,6 +419,9 @@ MainWindow::MainWindow(QWidget *parent)
         QSettings().value(QStringLiteral("view/keySounds"), false).toBool());
     m_spellChecker = new SpellChecker(this);
     m_spellChecker->setEnabled(m_spellCheck);
+    m_editor->setSpellTooltipProvider([this](const QString &word) {
+        return m_spellChecker ? m_spellChecker->tooltipFor(word) : QString();
+    });
     m_highlighter = new WritingHighlighter(m_editor->document());
     m_highlighter->setMisspelledFunction([this](const QString &word) {
         return m_spellChecker && m_spellChecker->isEnabled() && m_spellChecker->isAvailable()

@@ -1,5 +1,6 @@
 #include "PageWidgets.hpp"
 #include "Annotations.hpp"
+#include "SpellTooltip.hpp"
 #include <cmath>
 #include <QTextLayout>
 #include "DocumentIo.hpp"
@@ -554,7 +555,57 @@ bool PageTextEdit::event(QEvent *event)
         }
         QToolTip::hideText();
     }
+    if (event->type() == QEvent::ToolTip && m_spellTooltipProvider) {
+        auto *he = static_cast<QHelpEvent *>(event);
+        const QString tip = spellTooltipAt(he->pos());
+        if (!tip.isEmpty()) {
+            QToolTip::showText(he->globalPos(), tip, this);
+            return true;
+        }
+        // Moved off the misspelled word: do not leave its tooltip on screen.
+        QToolTip::hideText();
+    }
     return QTextEdit::event(event);
+}
+
+QString PageTextEdit::spellTooltipAt(const QPoint &viewportPos) const
+{
+    if (!m_spellTooltipProvider || !document()) {
+        return {};
+    }
+    const QPointF docPos = toDocument(viewportPos);
+    // Only a point on a glyph counts (not the margin beside a line or the gap
+    // between lines).
+    const int hit = document()->documentLayout()->hitTest(docPos, Qt::ExactHit);
+    if (hit < 0) {
+        return {};
+    }
+    const QTextBlock block = document()->findBlock(hit);
+    if (!block.isValid() || !block.layout()) {
+        return {};
+    }
+    const int inBlock = hit - block.position();
+    // The underline is drawn by the highlighter, which keeps its formats on the
+    // block's layout, not in the document. Checking it (rather than asking the
+    // spell checker) also skips code blocks and Markdown code, which are not
+    // spell checked.
+    bool underlined = false;
+    const QList<QTextLayout::FormatRange> ranges = block.layout()->formats();
+    for (const QTextLayout::FormatRange &r : ranges) {
+        if (inBlock >= r.start && inBlock < r.start + r.length
+            && r.format.underlineStyle() == QTextCharFormat::SpellCheckUnderline) {
+            underlined = true;
+            break;
+        }
+    }
+    if (!underlined) {
+        return {};
+    }
+    const QString word = SpellTooltip::wordAt(block.text(), inBlock);
+    if (word.isEmpty()) {
+        return {};
+    }
+    return m_spellTooltipProvider(word);
 }
 
 void PageTextEdit::rebuildCommentHighlights()
