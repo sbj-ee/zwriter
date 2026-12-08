@@ -387,6 +387,47 @@ void testCodeBlock()
           "B prose takes the default style's font", family(bs.at(0)));
 }
 
+// D: hand-built, Preformatted Text reached through two automatic styles
+// (P2 -> P1 -> Preformatted_20_Text), with a paragraph default-style naming a
+// serif face. Both derived paragraphs are Code Blocks in the monospace face.
+void testCodeBlockChain(const QString &dir)
+{
+    const QString styles = QStringLiteral(
+        "<office:styles>"
+        "<style:default-style style:family=\"paragraph\"><style:text-properties style:font-name=\"Test Serif\" fo:font-size=\"12pt\"/></style:default-style>"
+        "<style:style style:name=\"Standard\" style:family=\"paragraph\"/>"
+        "<style:style style:name=\"Preformatted_20_Text\" style:family=\"paragraph\" style:parent-style-name=\"Standard\">"
+        "<style:text-properties style:font-name=\"Liberation Mono\" fo:font-size=\"10pt\"/></style:style>"
+        "</office:styles>");
+    const QString autos = QStringLiteral(
+        "<style:style style:name=\"P1\" style:family=\"paragraph\" style:parent-style-name=\"Preformatted_20_Text\"/>"
+        "<style:style style:name=\"P2\" style:family=\"paragraph\" style:parent-style-name=\"P1\"/>");
+    const QString body = QStringLiteral(
+        "<text:p text:style-name=\"Standard\">Prose</text:p>"
+        "<text:p text:style-name=\"Preformatted_20_Text\">direct</text:p>"
+        "<text:p text:style-name=\"P1\">one level</text:p>"
+        "<text:p text:style-name=\"P2\">two levels</text:p>");
+    const QString path = dir + QStringLiteral("/codechain.odt");
+    QString err;
+    check(writeOdt(path, styles, autos, body, &err), "D fixture", err);
+    QTextDocument d;
+    check(load(&d, path), "D loads");
+    const QList<QTextBlock> bs = blocks(d);
+    check(bs.size() == 4, "D four paragraphs", QString::number(bs.size()));
+    if (bs.size() != 4) {
+        return;
+    }
+    const QString mono = DocumentIo::monospaceFontFamilies().first();
+    check(!ParagraphStyles::isCodeBlock(bs.at(0).blockFormat()), "D prose is not a Code Block");
+    const char *labels[] = {"D direct Preformatted Text", "D one level down", "D two levels down"};
+    for (int i = 1; i <= 3; ++i) {
+        check(ParagraphStyles::isCodeBlock(bs.at(i).blockFormat()),
+              qPrintable(QStringLiteral("%1 is a Code Block").arg(QLatin1String(labels[i - 1]))));
+        check(family(bs.at(i)) == mono, qPrintable(QStringLiteral("%1 is in the monospace face").arg(QLatin1String(labels[i - 1]))),
+              family(bs.at(i)));
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -403,6 +444,7 @@ int main(int argc, char **argv)
     testUnits(tmp.path());
     testNoStyle(tmp.path());
     testCodeBlock();
+    testCodeBlockChain(tmp.path());
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

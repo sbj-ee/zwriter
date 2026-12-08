@@ -13,6 +13,7 @@
 #include <QTextCursor>
 #include <QTextLayout>
 #include <QToolTip>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QStandardPaths>
 
@@ -246,6 +247,47 @@ static void editorTests()
     }
     edit.setZoom(1.0);
     QApplication::processEvents();
+
+    // Scrolled document: the viewport position must be turned into document
+    // coordinates with the scroll offset added.
+    {
+        QStringList lines;
+        for (int i = 0; i < 120; ++i) {
+            lines << QStringLiteral("Line %1 with teh typo and word here").arg(i);
+        }
+        PageTextEdit tall;
+        tall.resize(600, 300);
+        tall.setPlainText(lines.join(QLatin1Char('\n')));
+        tall.show();
+        QApplication::processEvents();
+        WritingHighlighter hl2(tall.document());
+        hl2.setMisspelledFunction([&](const QString &w) { return !dict.spell(w); });
+        hl2.refreshAll();
+        QApplication::processEvents();
+        tall.setSpellTooltipProvider([&](const QString &w) { return checker.tooltipFor(w); });
+        checker.setEnabled(true);
+        QScrollBar *bar = tall.verticalScrollBar();
+        bar->setValue(bar->maximum() / 2);
+        QApplication::processEvents();
+        check(bar->value() > 0, "E7 the document is scrolled", QString::number(bar->value()));
+        // A block that is on screen after scrolling.
+        const QTextBlock mid = tall.cursorForPosition(QPoint(20, tall.viewport()->height() / 2)).block();
+        const int tehIn = int(mid.text().indexOf(QLatin1String("teh")));
+        const int wordIn = int(mid.text().indexOf(QLatin1String("word")));
+        const QString st = tall.spellTooltipAt(viewportPointFor(tall, mid.position() + tehIn + 1));
+        check(st.startsWith(QLatin1String("Suggestions: the")), "E7 scrolled: hovering the underlined word", st);
+        check(tall.spellTooltipAt(viewportPointFor(tall, mid.position() + wordIn + 1)).isEmpty(),
+              "E7 scrolled: hovering a correct word shows nothing");
+        // Zoomed and scrolled.
+        tall.setZoom(1.5);
+        QApplication::processEvents();
+        bar->setValue(bar->maximum() / 3);
+        QApplication::processEvents();
+        const QTextBlock mid2 = tall.cursorForPosition(tall.toDocument(QPoint(20, tall.viewport()->height() / 2))).block();
+        const int tehIn2 = int(mid2.text().indexOf(QLatin1String("teh")));
+        const QString zt = tall.spellTooltipAt(viewportPointFor(tall, mid2.position() + tehIn2 + 1));
+        check(zt.startsWith(QLatin1String("Suggestions: the")), "E7 scrolled and zoomed 1.5: hovering the underlined word", zt);
+    }
 
     // Spell check off: the highlighter drops the underlines, so no tooltip.
     hl.setMisspelledFunction({});

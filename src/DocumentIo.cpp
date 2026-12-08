@@ -1003,6 +1003,7 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
         QMap<QString, QString> geo; // CSS property -> value: margin-*, text-indent, line-height
         int boldState = -1;       // -1 not set here, 0 normal weight, 1 bold
         int italicState = -1;     // -1 not set here, 0 normal, 1 italic
+        bool codeBlock = false;   // Preformatted Text, or based on it (any depth) (1.30.0)
     };
 
     struct ListInfo {
@@ -1338,12 +1339,21 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
         for (auto it = resolved.constBegin(); it != resolved.constEnd(); ++it) {
             apply(styles[it.key()], it.value());
         }
-        // LibreOffice's Preformatted Text (and automatic styles based on it) is a
-        // zwriter Code Block: its face and size are zwriter's monospace chain,
-        // whatever the file's style or the document default style says.
+        // LibreOffice's Preformatted Text, and any style based on it however
+        // many levels down (automatic styles of automatic styles), is a zwriter
+        // Code Block: its face and size are zwriter's monospace chain, whatever
+        // the file's style or the document default style says.
         for (auto it = styles.begin(); it != styles.end(); ++it) {
-            if (it.key() == ParagraphStyles::codeBlockName()
-                || it->parent == ParagraphStyles::codeBlockName()) {
+            bool code = it.key() == ParagraphStyles::codeBlockName();
+            QSet<QString> seen;
+            QString n = it->parent;
+            while (!code && !n.isEmpty() && !seen.contains(n) && seen.size() < 32) {
+                seen.insert(n);
+                code = n == ParagraphStyles::codeBlockName();
+                n = styles.value(n).parent;
+            }
+            it->codeBlock = code;
+            if (code) {
                 it->fontFamily.clear();
                 it->fontSize.clear();
             }
@@ -1482,11 +1492,14 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
     // come from the style when the paragraph has none of its own.
     auto codeBlockCss = [&](const QString &styleName, const StyleInfo &info) -> QString {
         const bool direct = styleName == ParagraphStyles::codeBlockName();
-        if (!direct && info.parent != ParagraphStyles::codeBlockName()) {
+        // info.codeBlock: Preformatted Text anywhere in the style's parent chain.
+        if (!direct && !info.codeBlock) {
             return QString();
         }
         QString css;
-        if (direct) { // blockCss() already marks the derived (zwriter-written) case
+        if (direct || info.parent != ParagraphStyles::codeBlockName()) {
+            // Direct Preformatted Text, or one reached through two or more
+            // styles: blockCss() marks only a direct parent.
             for (int i = 0; i < ParagraphStyles::named().size(); ++i) {
                 if (ParagraphStyles::named().at(i).name == ParagraphStyles::codeBlockName()) {
                     css += QStringLiteral("-qt-user-state:%1;").arg(kNamedStyleState + i);

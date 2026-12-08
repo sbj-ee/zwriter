@@ -39,13 +39,25 @@ constexpr int PathRole = Qt::UserRole + 1;
 // "New Book…").
 constexpr int OpenBookRole = Qt::UserRole + 30;
 
-// Same folder, however it was spelled: symlinks resolved (a folder that is
-// gone compares by its cleaned absolute path).
+// Same folder, however it was spelled: symlinks resolved. A folder that is
+// gone compares by its cleaned absolute path; a symbolic link whose target is
+// gone (dangling) compares by that target, so it still matches the target's
+// other spellings.
 QString sameFolderKey(const QString &dir)
 {
     const QFileInfo info(dir);
     const QString canonical = info.canonicalFilePath();
-    return canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : canonical;
+    if (!canonical.isEmpty()) {
+        return canonical;
+    }
+    if (info.isSymLink()) {
+        const QString target = info.symLinkTarget();
+        if (!target.isEmpty()) {
+            // A relative target is relative to the link's own folder.
+            return QDir::cleanPath(QDir(info.absolutePath()).absoluteFilePath(target));
+        }
+    }
+    return QDir::cleanPath(info.absoluteFilePath());
 }
 }
 

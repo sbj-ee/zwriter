@@ -149,6 +149,7 @@ protected:
 
 private:
     std::function<QString(const QString &word)> m_spellTooltipProvider;
+    bool m_spellTooltipShown = false; // the tooltip on screen is a spell tooltip we showed
     bool m_darkPage = false;
     bool m_showComments = true;
     QString m_selectedComment;

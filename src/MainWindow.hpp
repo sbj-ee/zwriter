@@ -109,8 +109,9 @@ public:
     // plain text and are saved back as plain text.
     void openExternalFile(const QString &path);
 
-    // Books anywhere on disk (1.30.0). File > Open Book… asks for a folder that
-    // holds a book.json (or the book.json itself); the book joins the recent
+    // Books anywhere on disk (1.30.0). File > Open Book… is a folder chooser:
+    // it asks for a folder that holds a book.json (the dialog cannot pick the
+    // book.json file itself); the book joins the recent
     // books and the Book sidebar shows it. False, with a message box saying
     // why, when there is no book.json there. A book.json handed to File > Open,
     // the command line or the OS is opened this way too, not as text.

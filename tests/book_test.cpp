@@ -1118,6 +1118,25 @@ void openBookTests()
               "K  loading a saved list drops relative paths, empties and duplicates", many.recentBooks().join(","));
     }
 
+    // A dangling symbolic link (its target is gone) still compares as the
+    // target's folder, so the same missing book is not listed twice.
+    {
+        BookSidebar dangling;
+        const QString gone = tmp.path() + "/GoneTarget/Book";
+        const QString link = tmp.path() + "/DanglingLink";
+        if (QFile::link(gone, link)) {
+            dangling.setRecentBooks({link, gone});
+            check(dangling.recentBooks().size() == 1, "K  a dangling link and its missing target are one recent book",
+                  dangling.recentBooks().join(","));
+            const QString rel = tmp.path() + "/RelativeLink";
+            if (QFile::link(QStringLiteral("GoneTarget/Book"), rel)) {
+                dangling.setRecentBooks({rel, gone});
+                check(dangling.recentBooks().size() == 1,
+                      "K  ... also when the dangling link's target is relative", dangling.recentBooks().join(","));
+            }
+        }
+    }
+
     // Persistence through the settings (isolated by main()): a fresh sidebar, as
     // after a restart, shows the same outside book, also with another library.
     side->openBook(outside);

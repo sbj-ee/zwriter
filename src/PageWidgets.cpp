@@ -551,6 +551,7 @@ bool PageTextEdit::event(QEvent *event)
         const QString tip = Annotations::tooltipText(Annotations::at(document(), cursorForPosition(he->pos()).position()));
         if (!tip.isEmpty()) {
             QToolTip::showText(he->globalPos(), tip, this);
+            m_spellTooltipShown = false; // the tooltip on screen is the comment's
             return true;
         }
         QToolTip::hideText();
@@ -560,10 +561,15 @@ bool PageTextEdit::event(QEvent *event)
         const QString tip = spellTooltipAt(he->pos());
         if (!tip.isEmpty()) {
             QToolTip::showText(he->globalPos(), tip, this);
+            m_spellTooltipShown = true;
             return true;
         }
-        // Moved off the misspelled word: do not leave its tooltip on screen.
-        QToolTip::hideText();
+        // Moved off the misspelled word: take down a spell tooltip this editor
+        // put up, but leave any other tooltip (a comment's, the widget's) alone.
+        if (m_spellTooltipShown) {
+            QToolTip::hideText();
+            m_spellTooltipShown = false;
+        }
     }
     return QTextEdit::event(event);
 }
@@ -573,7 +579,9 @@ QString PageTextEdit::spellTooltipAt(const QPoint &viewportPos) const
     if (!m_spellTooltipProvider || !document()) {
         return {};
     }
-    const QPointF docPos = toDocument(viewportPos);
+    // Viewport pixels -> document coordinates: undo the view zoom and add the
+    // scroll offset (as docPoint() does for the mouse).
+    const QPointF docPos = QPointF(viewportPos) / m_zoom + scrollOffset();
     // Only a point on a glyph counts (not the margin beside a line or the gap
     // between lines).
     const int hit = document()->documentLayout()->hitTest(docPos, Qt::ExactHit);
