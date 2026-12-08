@@ -5563,6 +5563,244 @@ void testFileClose(const QString &dir)
     }
 }
 
+// ---------------------------------------------------------------------------
+// OB  Open Book… (1.30.0): books anywhere, recent books, book.json routing
+// ---------------------------------------------------------------------------
+void testOpenBook(const QString &dir)
+{
+    const QString base = dir + QStringLiteral("/openbook");
+    const QString lib = base + QStringLiteral("/Library");
+    const QString outside = base + QStringLiteral("/Elsewhere/Autobiography");
+    const QString plain = base + QStringLiteral("/Plain"); // a folder with no book.json
+    const QString notes = base + QStringLiteral("/notes.txt");
+    QDir(base).removeRecursively(); // a rerun starts clean (our own folder)
+    QDir().mkpath(lib + QStringLiteral("/Novel"));
+    QDir().mkpath(outside);
+    QDir().mkpath(plain);
+    writeFile(lib + QStringLiteral("/Novel/01 Start.md"), "start\n");
+    writeFile(outside + QStringLiteral("/01 Childhood.md"), "# Childhood\n\nOne two three.\n");
+    writeFile(outside + QStringLiteral("/02 School.md"), "# School\n\nFour five.\n");
+    writeFile(notes, "plain notes\n");
+    BookManifest::fromFolder(lib + QStringLiteral("/Novel")).save();
+    BookManifest::fromFolder(outside).save();
+    const QString manifest = outside + QStringLiteral("/book.json");
+    {
+        QSettings st;
+        st.setValue(QStringLiteral("library/rootPath"), lib);
+        st.remove(QStringLiteral("book/recent"));
+        st.remove(QStringLiteral("book/current"));
+        st.setValue(QStringLiteral("book/visible"), true);
+        st.setValue(QStringLiteral("library/visible"), false);
+        st.remove(QStringLiteral("files/recent"));
+        st.sync();
+    }
+    const auto menuTexts = [](QMenu *m) {
+        QStringList out;
+        for (QAction *a : m->actions()) {
+            if (!a->isSeparator()) {
+                out << a->text();
+            }
+        }
+        return out;
+    };
+    // Answers the next message box, noting its text.
+    const auto warned = [](QString *text) {
+        return std::make_unique<ModalAnswer<QMessageBox>>([text](QMessageBox *box) {
+            *text = box->text();
+            box->accept();
+        });
+    };
+
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->resize(1100, 800);
+        w->show();
+        waitMs(200);
+        BookSidebar *side = w->bookSidebarForTest();
+        auto *openBook = w->findChild<QAction *>(QStringLiteral("fileOpenBook"));
+        check(openBook && openBook->text().remove(QLatin1Char('&')) == QStringLiteral("Open Book…"),
+              "OB File menu has Open Book…");
+        check(w->recentBooksMenuForTest() && menuTexts(w->recentBooksMenuForTest()) == QStringList{"(no recent books)"},
+              "OB Open Recent Book starts empty");
+        check(side->currentBook() == QStringLiteral("Novel") && side->books() == QStringList{"Novel"},
+              "OB the library's book is shown at first", side->currentBook());
+
+        // File > Open Book… with a folder chosen outside the library root.
+        {
+            QString chosenMode;
+            ModalAnswer<QFileDialog> pick([&](QFileDialog *d) {
+                chosenMode = QString::number(int(d->fileMode()));
+                d->selectFile(outside);
+                QMetaObject::invokeMethod(d, "accept");
+            });
+            openBook->trigger();
+            waitMs(200);
+            check(pick.answered && chosenMode == QString::number(int(QFileDialog::Directory)),
+                  "OB Open Book… shows a folder chooser", chosenMode);
+        }
+        check(side->currentBook() == outside && side->hasBook() && side->book().count() == 2 && side->isVisibleTo(w.get()),
+              "OB a book outside the library root opens in the Book sidebar", side->currentBook());
+        check(w->statusBar()->currentMessage().contains(QStringLiteral("Opened book")),
+              "OB the status bar says so", w->statusBar()->currentMessage());
+        check(QSettings().value(QStringLiteral("book/recent")).toStringList() == QStringList{outside}
+                  && QSettings().value(QStringLiteral("book/current")).toString() == outside,
+              "OB the recent books and the shown book are saved at once");
+        check(menuTexts(w->recentBooksMenuForTest()).first() == QStringLiteral("Autobiography"),
+              "OB File > Open Recent Book lists it", menuTexts(w->recentBooksMenuForTest()).join("|"));
+        check(w->currentPathForTest().isEmpty(), "OB opening a book opens no document");
+
+        // A folder without book.json: a message, nothing else changes.
+        {
+            QString text;
+            qApp->setProperty("zwHoldPrompts", true);
+            auto answer = warned(&text);
+            ModalAnswer<QFileDialog> pick([&](QFileDialog *d) {
+                d->selectFile(plain);
+                QMetaObject::invokeMethod(d, "accept");
+            });
+            openBook->trigger();
+            waitMs(300);
+            qApp->setProperty("zwHoldPrompts", false);
+            check(answer->answered && text.contains(QStringLiteral("no book.json")),
+                  "OB a folder without book.json gives a clear error", text);
+        }
+        check(side->currentBook() == outside && side->recentBooks() == QStringList{outside},
+              "OB ... the open book and the recent books are unchanged");
+
+        // File > Open on a book.json opens a book, not text.
+        side->selectBook(QStringLiteral("Novel"));
+        QStringList filters;
+        {
+            ModalAnswer<QFileDialog> pick([&](QFileDialog *d) {
+                filters = d->nameFilters();
+                d->selectNameFilter(QStringLiteral("All Files (*)"));
+                d->selectFile(manifest);
+                QMetaObject::invokeMethod(d, "accept");
+            });
+            QMetaObject::invokeMethod(w.get(), "fileOpen");
+            waitMs(300);
+        }
+        check(filters.contains(QStringLiteral("Book (book.json)")), "OB File > Open offers a Book (book.json) filter",
+              filters.join("|"));
+        check(side->currentBook() == outside && side->hasBook(), "OB File > Open on book.json opens the book",
+              side->currentBook());
+        check(w->currentPathForTest().isEmpty() && !w->windowTitle().contains(QStringLiteral("book.json"))
+                  && editorOf(*w)->toPlainText().trimmed().isEmpty(),
+              "OB ... not as a text document", w->windowTitle());
+        check(!w->recentFilesForTest().contains(manifest), "OB ... and it is not an Open Recent file");
+
+        // The same through the shared path: command line / OS open, a folder, a dirty document.
+        w->openExternalFile(notes);
+        waitMs(200);
+        check(QFileInfo(w->currentPathForTest()) == QFileInfo(notes) && editorOf(*w)->toPlainText().contains("plain notes"),
+              "OB an ordinary file still opens as a document", w->currentPathForTest());
+        side->selectBook(QStringLiteral("Novel"));
+        QTextEdit *ed = editorOf(*w);
+        typeAtEnd(ed, QStringLiteral("unsaved words"));
+        waitMs(50);
+        w->openExternalFile(manifest);
+        waitMs(100);
+        check(side->currentBook() == outside && ed->toPlainText().contains("unsaved words") && isDirty(*w)
+                  && QFileInfo(w->currentPathForTest()) == QFileInfo(notes),
+              "OB opening a book.json leaves the dirty document alone (no prompt)");
+        side->selectBook(QStringLiteral("Novel"));
+        w->openExternalFile(outside);
+        waitMs(100);
+        check(side->currentBook() == outside, "OB a folder holding book.json opens as a book", side->currentBook());
+        closeDiscarding(*w);
+    }
+
+    // Restart: the outside book is back, the menu lists it.
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        waitMs(200);
+        BookSidebar *side = w->bookSidebarForTest();
+        check(side->currentBook() == outside && side->hasBook() && side->book().count() == 2,
+              "OB after a restart the outside book is shown again", side->currentBook());
+        check(side->isVisibleTo(w.get()), "OB ... in the visible Book sidebar");
+        check(menuTexts(w->recentBooksMenuForTest()).first() == QStringLiteral("Autobiography"),
+              "OB ... and listed under Open Recent Book", menuTexts(w->recentBooksMenuForTest()).join("|"));
+        // Pick the library's book, then the recent book from the menu.
+        side->selectBook(QStringLiteral("Novel"));
+        w->recentBooksMenuForTest()->actions().first()->trigger();
+        waitMs(100);
+        check(side->currentBook() == outside, "OB Open Recent Book reopens it", side->currentBook());
+        closeDiscarding(*w);
+    }
+
+    // The folder goes away (an unplugged drive): shown as missing, not dropped.
+    const QString moved = base + QStringLiteral("/Elsewhere/Autobiography-away");
+    check(QDir().rename(outside, moved), "OB fixture: the book folder is gone");
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        waitMs(200);
+        BookSidebar *side = w->bookSidebarForTest();
+        check(!side->hasBook() && side->currentBook() == outside && side->recentBooks() == QStringList{outside},
+              "OB a missing book stays in the recent books");
+        const QString first = menuTexts(w->recentBooksMenuForTest()).first();
+        check(first == QStringLiteral("Autobiography (missing)"), "OB ... marked missing in the menu", first);
+        QString text;
+        qApp->setProperty("zwHoldPrompts", true);
+        auto answer = warned(&text);
+        w->recentBooksMenuForTest()->actions().first()->trigger();
+        waitMs(100);
+        qApp->setProperty("zwHoldPrompts", false);
+        check(answer->answered && text.contains(QStringLiteral("does not exist")),
+              "OB choosing a missing book says so", text);
+        check(side->recentBooks() == QStringList{outside}, "OB ... and keeps it");
+        closeDiscarding(*w);
+    }
+    check(QDir().rename(moved, outside), "OB fixture: the book folder is back");
+
+    // An old Open Recent entry for a book.json opens as a book.
+    {
+        QSettings st;
+        st.setValue(QStringLiteral("files/recent"), QStringList{manifest, notes});
+        st.remove(QStringLiteral("book/recent"));
+        st.setValue(QStringLiteral("book/current"), QStringLiteral("Novel"));
+        st.sync();
+        auto w = std::make_unique<MainWindow>();
+        w->show();
+        waitMs(200);
+        BookSidebar *side = w->bookSidebarForTest();
+        check(side->currentBook() == QStringLiteral("Novel"), "OB fixture: starts on the library's book");
+        QAction *entry = nullptr;
+        for (QAction *a : w->findChildren<QAction *>()) {
+            if (a->data().toString() == manifest) {
+                entry = a;
+            }
+        }
+        check(entry != nullptr, "OB fixture: Open Recent lists the book.json");
+        if (entry) {
+            entry->trigger();
+            waitMs(100);
+        }
+        check(side->currentBook() == outside && w->currentPathForTest().isEmpty(),
+              "OB Open Recent on a book.json opens the book", side->currentBook());
+        // Clear Recent Books.
+        auto *clear = w->findChild<QAction *>(QStringLiteral("fileClearRecentBooks"));
+        check(clear != nullptr, "OB Open Recent Book has Clear Recent Books");
+        if (clear) {
+            clear->trigger();
+            waitMs(50);
+        }
+        check(side->recentBooks().isEmpty() && menuTexts(w->recentBooksMenuForTest()) == QStringList{"(no recent books)"}
+                  && QSettings().value(QStringLiteral("book/recent")).toStringList().isEmpty(),
+              "OB Clear Recent Books empties the list and the saved setting");
+        closeDiscarding(*w);
+    }
+    {
+        QSettings st; // leave the shared test settings as other tests expect them
+        for (const char *key : {"library/rootPath", "library/visible", "book/recent", "book/current", "book/visible",
+                                "files/recent"}) {
+            st.remove(QLatin1String(key));
+        }
+        st.sync();
+    }
+}
+
 int main(int argc, char **argv)
 {
     QTemporaryDir settingsDir;
@@ -5588,6 +5826,11 @@ int main(int argc, char **argv)
         if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_DIR")) {
             shotComments(qEnvironmentVariable("ZW_COMMENTS_SHOT_DIR"));
         }
+        std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
+        return g_failures ? 1 : 0;
+    }
+    if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_OPENBOOK")) { // quick local runs
+        testOpenBook(dataDir.path());
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
         return g_failures ? 1 : 0;
     }
@@ -5773,6 +6016,7 @@ int main(int argc, char **argv)
     testSettingsPersist();
     testCommentsWindow(dataDir.path());
     testCommentsSave(dataDir.path());
+    testOpenBook(dataDir.path());
     if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_DIR")) {
         shotComments(qEnvironmentVariable("ZW_COMMENTS_SHOT_DIR"));
     }

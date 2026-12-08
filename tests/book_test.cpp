@@ -14,9 +14,13 @@
 //   S  the sidebar: Create Book from a folder (name order with numbers),
 //      Move Up/Down + drag reorder saved, details dialog round-trip, context menu
 //   W  word counts
+//   K  Open Book… (1.30.0): a book in any folder, recent books (persisted, capped,
+//      deduplicated, missing ones kept and marked), clear errors
 //   V  version
 #include "BookChapterDialog.hpp"
 #include <QTest>
+#include <QSignalSpy>
+#include <QSettings>
 #include <memory>
 #include "BookManifest.hpp"
 #include "BookSidebar.hpp"
@@ -750,7 +754,7 @@ void sidebarTests()
     delete menu;
     check(texts == QStringList({"Middle(off)", "Open", "Edit Details…", "Rename", "Move Up(off)", "Move Down",
                                 "Remove from Book…", "New Chapter…", "Add Existing Chapters…",
-                                "New Book…", "Insert/Update Table of Contents", "Renumber Files…", "Export Book", "Print Book…", "Change Library Folder…"}),
+                                "New Book…", "Open Book…", "Insert/Update Table of Contents", "Renumber Files…", "Export Book", "Print Book…", "Change Library Folder…"}),
           "S  context menu", texts.join(" | "));
 
     // Outside paths: refused with a message, the book unchanged.
@@ -938,8 +942,286 @@ void headerLayoutTests()
     }
 }
 
+// ---------------------------------------------------------------------------
+// K  Open Book… (1.30.0)
+// ---------------------------------------------------------------------------
+QStringList pickerBooks(BookSidebar *side)
+{
+    QStringList out;
+    for (int i = 0; i < side->picker()->count(); ++i) {
+        if (!side->picker()->itemText(i).isEmpty() && !side->picker()->itemData(i).toString().isEmpty()) {
+            out << side->picker()->itemText(i);
+        }
+    }
+    return out;
+}
+
+void openBookTests()
+{
+    QTemporaryDir tmp;
+    const QString lib = tmp.path() + "/Library";
+    const QString outside = tmp.path() + "/Elsewhere/Autobiography";
+    write(lib + "/Novel/1 Start.md", "start\n");
+    write(outside + "/01 Childhood.md", "one two three\n");
+    write(outside + "/02 School.md", "four five\n");
+
+    QMainWindow win;
+    auto *side = new BookSidebar(&win);
+    win.setCentralWidget(side);
+    win.resize(400, 600);
+    win.show();
+    side->setRootPath(lib);
+    side->createBook("Novel");
+    QSignalSpy recentSpy(side, &BookSidebar::recentBooksChanged);
+    QSignalSpy currentSpy(side, &BookSidebar::currentBookChanged);
+
+    // A folder without book.json: a clear error, nothing remembered or changed.
+    QString err;
+    check(!side->openBook(outside, &err) && err.contains("no book.json") && err.contains("Autobiography"),
+          "K  a folder without book.json is refused with a clear message", err);
+    check(side->recentBooks().isEmpty() && side->currentBook() == "Novel" && recentSpy.isEmpty(),
+          "K  ... nothing remembered, the shown book unchanged");
+    err.clear();
+    check(!side->openBook(tmp.path() + "/nothing-here", &err) && err.contains("does not exist"),
+          "K  a path that is not there is refused", err);
+    err.clear();
+    check(!side->openBook(outside + "/01 Childhood.md", &err) && err.contains("not a book.json"),
+          "K  a file that is not book.json is refused", err);
+    err.clear();
+    check(!side->openBook(QString(), &err) && !err.isEmpty(), "K  an empty path is refused", err);
+    check(BookSidebar::bookFolderFor(outside).isEmpty() && !BookSidebar::isManifestPath(outside)
+              && BookSidebar::isManifestPath("/a/b/book.json") && !BookSidebar::isManifestPath("/a/b/book.json.bak"),
+          "K  isManifestPath is exactly book.json");
+
+    // A book outside the library root opens, with its chapters.
+    BookManifest::fromFolder(outside).save();
+    check(BookManifest::exists(outside) && !BookManifest::exists(lib), "K  fixture: book.json outside the library");
+    check(side->openBook(outside, &err) && side->hasBook() && side->view()->count() == 2
+              && side->currentBook() == outside && side->book().bookDir() == outside,
+          "K  a book outside the library root opens", side->currentBook());
+    check(side->books() == QStringList({"Novel"}) && side->outsideBooks() == QStringList({outside}),
+          "K  library books and outside books are kept apart");
+    check(recentSpy.count() == 1 && currentSpy.count() == 1 && side->recentBooks() == QStringList({outside}),
+          "K  opening remembers it in the recent books (one signal each)");
+    check(pickerBooks(side) == QStringList({"Novel", "Autobiography"}) && side->picker()->isVisibleTo(side),
+          "K  the picker lists it after the library's books", pickerBooks(side).join(","));
+    const int openIdx = side->picker()->findText("Open Book…");
+    check(openIdx >= 0 && side->picker()->findText("New Book…") == side->picker()->count() - 1
+              && openIdx < side->picker()->count() - 1,
+          "K  picker has Open Book… before New Book… (New Book… still last)");
+    check(side->selectBook("Novel") && side->view()->count() == 1 && side->selectBook(outside)
+              && side->view()->count() == 2 && side->currentBook() == outside,
+          "K  switch between the library's book and the outside book");
+    check(side->addChapters({outside + "/02 School.md"}) == 0 && side->hasBook(),
+          "K  chapters of the outside book work as usual (already in)");
+    {
+        // Chapter edits are saved into the outside book's own book.json.
+        BookChapter c = side->book().at(0);
+        c.status = "Final";
+        check(side->setChapter(0, c), "K  an outside book is editable");
+        BookManifest on;
+        on.load(outside);
+        check(on.at(0).status == "Final", "K  ... and saved into its own book.json");
+    }
+
+    // The same book by another spelling is the same entry: trailing slash,
+    // the book.json itself, a ".." path and a symbolic link.
+    recentSpy.clear();
+    check(side->openBook(outside + "/") && side->recentBooks() == QStringList({outside}),
+          "K  trailing slash: same book, one recent entry", side->recentBooks().join(","));
+    check(side->openBook(outside + "/book.json") && side->recentBooks() == QStringList({outside})
+              && side->currentBook() == outside,
+          "K  the book.json itself opens its folder");
+    check(side->openBook(tmp.path() + "/Elsewhere/../Elsewhere/Autobiography")
+              && side->recentBooks() == QStringList({outside}),
+          "K  a path with .. is cleaned");
+    const QString link = tmp.path() + "/Linked";
+    if (QFile::link(outside, link)) {
+        check(side->openBook(link) && side->recentBooks() == QStringList({link}) && side->outsideBooks().size() == 1,
+              "K  a symbolic link to the same folder replaces the entry (listed once)",
+              side->recentBooks().join(","));
+        QFile::remove(link);
+        check(side->openBook(outside) && side->recentBooks().first() == outside
+                  && BookSidebar::recentBookMissing(link),
+              "K  ... and back; the dangling link spelling is a missing entry of its own");
+        side->setRecentBooks({outside});
+    } else {
+        check(true, "K  (symbolic links not available here)");
+    }
+    check(recentSpy.count() >= 4, "K  each open signals the recent list");
+
+    // A library subfolder opened from elsewhere is the library's book, once.
+    {
+        const QString inLib = lib + "/Memoir";
+        write(inLib + "/1 a.md", "a\n");
+        BookManifest::fromFolder(inLib).save();
+        side->setRootPath(lib);
+        check(side->books() == QStringList({"Memoir", "Novel"}), "K  fixture: Memoir is a library book");
+        check(side->openBook(inLib) && side->currentBook() == "Memoir" && side->books().size() == 2
+                  && !side->outsideBooks().contains(inLib) && pickerBooks(side).count("Memoir") == 1,
+              "K  a library subfolder opens as the library's book, listed once", side->currentBook());
+        check(side->recentBooks().contains(inLib), "K  ... it is still remembered");
+        if (QFile::link(inLib, tmp.path() + "/MemoirLink")) {
+            check(side->openBook(tmp.path() + "/MemoirLink/book.json") && side->currentBook() == "Memoir"
+                      && side->recentBooks().first() == tmp.path() + "/MemoirLink"
+                      && side->recentBooks().size() == 2,
+                  "K  ... also by a symbolic link and by its book.json", side->recentBooks().join(","));
+            QFile::remove(tmp.path() + "/MemoirLink");
+        }
+        side->setRecentBooks({outside});
+        // A library whose book is a symlink to the outside book: one picker entry.
+        if (QFile::link(outside, lib + "/Auto")) {
+            side->setRootPath(lib);
+            check(side->books().contains("Auto") && !side->outsideBooks().contains(outside)
+                      && pickerBooks(side).count("Autobiography") == 1,
+                  "K  a library link to a remembered book hides the duplicate outside entry",
+                  pickerBooks(side).join(","));
+            check(side->openBook(outside) && side->currentBook() == "Auto",
+                  "K  ... opening the real folder picks the library's entry", side->currentBook());
+            QFile::remove(lib + "/Auto");
+            side->setRootPath(lib);
+            check(side->outsideBooks().contains(outside), "K  ... and the entry is back when the link is gone");
+        }
+        QDir(inLib).removeRecursively();
+        side->clearRecentBooks();
+        side->openBook(outside);
+        side->setRootPath(lib);
+    }
+
+    // No library folder at all: the outside book still works (and persists).
+    side->setRootPath(QString());
+    check(side->hasBook() && side->currentBook() == outside && side->picker()->isVisibleTo(side)
+              && !side->createButton()->isVisibleTo(side),
+          "K  no library folder: the outside book stays open, New Book is not offered");
+    check(side->picker()->findText("New Book…") < 0 && side->picker()->findText("Open Book…") >= 0,
+          "K  ... the picker offers Open Book… only");
+    side->setRootPath(lib);
+
+    // Cap and order: newest first, at most kMaxRecentBooks, no duplicates.
+    {
+        BookSidebar many;
+        for (int i = 0; i < BookSidebar::kMaxRecentBooks + 3; ++i) {
+            const QString d = tmp.path() + QString("/Many/Book%1").arg(i, 2, 10, QChar('0'));
+            write(d + "/1.md", "x\n");
+            BookManifest::fromFolder(d).save();
+            many.openBook(d);
+        }
+        const QString last = tmp.path() + QString("/Many/Book%1").arg(BookSidebar::kMaxRecentBooks + 2, 2, 10, QChar('0'));
+        check(many.recentBooks().size() == BookSidebar::kMaxRecentBooks && many.recentBooks().first() == last,
+              "K  recent books: newest first, capped", QString::number(many.recentBooks().size()));
+        many.openBook(tmp.path() + "/Many/Book05");
+        check(many.recentBooks().first() == tmp.path() + "/Many/Book05" && many.recentBooks().count(tmp.path() + "/Many/Book05") == 1,
+              "K  reopening moves it to the front, no duplicate");
+        many.setRecentBooks({"relative/dir", QString(), tmp.path() + "/Many/Book05/", tmp.path() + "/Many/Book05",
+                             tmp.path() + "/Many/Book06"});
+        check(many.recentBooks() == QStringList({tmp.path() + "/Many/Book05", tmp.path() + "/Many/Book06"}),
+              "K  loading a saved list drops relative paths, empties and duplicates", many.recentBooks().join(","));
+    }
+
+    // Persistence through the settings (isolated by main()): a fresh sidebar, as
+    // after a restart, shows the same outside book, also with another library.
+    side->openBook(outside);
+    BookSidebar::saveSettings({side->currentBook(), true, side->recentBooks()});
+    {
+        const BookSidebar::Settings saved = BookSidebar::loadSettings();
+        check(saved.currentBook == outside && saved.recent == QStringList({outside}) && saved.visible,
+              "K  recent books and the shown book persist in QSettings (book/recent)",
+              saved.recent.join(","));
+        for (const QString &libraryPath : {lib, tmp.path() + "/another-library", QString()}) {
+            BookSidebar again;
+            again.setRecentBooks(saved.recent);
+            again.selectBookOnLoad(saved.currentBook);
+            again.setRootPath(libraryPath);
+            check(again.currentBook() == outside && again.hasBook() && again.book().count() == 2
+                      && again.outsideBooks() == QStringList({outside}),
+                  "K  after a restart the outside book is back",
+                  libraryPath.isEmpty() ? "no library" : QFileInfo(libraryPath).fileName());
+        }
+        QSettings raw;
+        check(raw.value("book/recent").toStringList() == QStringList({outside}), "K  stored under book/recent");
+    }
+
+    // A stale entry (folder gone, e.g. an unplugged drive): kept and marked
+    // missing, never an error, and it recovers when the folder is back.
+    const QString moved = tmp.path() + "/Elsewhere/Autobiography-moved";
+    check(QDir().rename(outside, moved), "K  fixture: the book folder goes away");
+    {
+        QMainWindow w2;
+        auto *after = new BookSidebar(&w2);
+        w2.setCentralWidget(after);
+        w2.show();
+        after->setRecentBooks(QStringList({outside}));
+        after->selectBookOnLoad(outside);
+        after->setRootPath(lib);
+        check(!after->hasBook() && after->currentBook() == outside && after->recentBooks() == QStringList({outside}),
+              "K  a missing book stays in the list");
+        check(pickerBooks(after).contains("Autobiography (missing)"), "K  ... shown as missing in the picker",
+              pickerBooks(after).join(","));
+        check(BookSidebar::recentBookMissing(outside) && after->forgetBookButton()->isVisibleTo(after)
+                  && after->openBookButton()->isVisibleTo(after) && !after->createButton()->isVisibleTo(after)
+                  && !after->view()->isVisibleTo(after),
+              "K  ... the pane says so, offering Open Book… and Remove from Recent Books");
+        QSignalSpy gone(after, &BookSidebar::recentBooksChanged);
+        after->forgetBookButton()->click();
+        check(after->recentBooks().isEmpty() && after->outsideBooks().isEmpty() && after->currentBook() == "Novel"
+                  && after->hasBook() && gone.count() == 1,
+              "K  Remove from Recent Books forgets it and falls back to the library's first book",
+              after->currentBook());
+        check(!after->picker()->isVisibleTo(after) || after->picker()->findText("Autobiography (missing)") < 0,
+              "K  ... and it is gone from the picker");
+    }
+    check(QDir().rename(moved, outside), "K  fixture: the book folder is back");
+    side->setRecentBooks({outside});
+    side->reload();
+    side->selectBook(outside);
+    check(side->hasBook() && side->book().count() == 2, "K  a book that was missing opens once it is back");
+
+    // Open Book… entries ask the window for the dialog.
+    QSignalSpy asked(side, &BookSidebar::openBookRequested);
+    {
+        const int idx = side->picker()->findText("Open Book…");
+        emit side->picker()->activated(idx);
+        check(asked.count() == 1 && side->currentBook() == outside
+                  && side->picker()->currentData().toString() == outside,
+              "K  picker: Open Book… asks for the dialog and keeps the book shown");
+    }
+    {
+        std::unique_ptr<QMenu> m(side->buildContextMenu(-1));
+        QAction *open = nullptr;
+        for (QAction *a : m->actions()) {
+            if (a->text() == "Open Book…") {
+                open = a;
+            }
+        }
+        check(open && open->isEnabled(), "K  right-click menu: Open Book…");
+        if (open) {
+            open->trigger();
+        }
+        check(asked.count() == 2, "K  ... asks for the dialog");
+    }
+    // Clear Recent Books drops the list; the shown book falls back to the library's.
+    {
+        side->clearRecentBooks();
+        check(side->recentBooks().isEmpty() && side->currentBook() == "Novel", "K  Clear Recent Books",
+              side->currentBook());
+    }
+
+    // book.json that cannot be read: opened, with the sidebar's own error.
+    {
+        const QString broken = tmp.path() + "/Broken";
+        write(broken + "/book.json", "{ not json");
+        check(side->openBook(broken) && !side->hasBook() && !side->lastError().isEmpty()
+                  && side->currentBook() == broken && !side->forgetBookButton()->isVisibleTo(side),
+              "K  an unreadable book.json shows its error (file left as it is)", side->lastError());
+        check(readAll(broken + "/book.json") == "{ not json", "K  ... and is not touched");
+    }
+}
+
 int main(int argc, char **argv)
 {
+    QTemporaryDir settingsDir; // recent books are saved here, not in the user's settings
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName("zwriter-test");
     QCoreApplication::setApplicationName("book_test");
@@ -954,6 +1236,7 @@ int main(int argc, char **argv)
     wordTests();
     sidebarTests();
     detailsTests();
+    openBookTests();
     check(QVersionNumber::fromString(QString::fromLatin1(zwriter::kVersionString)) >= QVersionNumber(1, 4, 0),
           "V  version is 1.4.0 or later (the Book view shipped in 1.4.0)",
           QString::fromLatin1(zwriter::kVersionString));
