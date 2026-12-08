@@ -3,6 +3,43 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.30.0] — 2026-12-07
+
+Open a book from any folder.
+
+- **File → Open Book…** takes any folder that holds a `book.json`, wherever it is (for example in a
+  synced folder), and shows it in the Book sidebar. The book no longer has to be a subfolder of the
+  library folder. A folder with no `book.json` gets a clear message instead. The picker's **Open
+  Book…** entry, the sidebar's **Open Book…** button and its right-click menu do the same.
+- **Recent books.** Opened books are remembered (File → Open Recent Book, and in the Book picker after
+  the library's own books) and come back after a restart, also when the library folder is set to
+  something else. A book whose folder or `book.json` is gone is shown as "(missing)" instead of
+  being dropped, since a drive may only be unplugged; **Remove from Recent Books** (or File → Open
+  Recent Book → Clear Recent Books) forgets it. A book that is also a subfolder of the library
+  (even through a symbolic link) is listed once.
+- **A `book.json` opens as a book, not as text** from File → Open (which now also offers a "Book
+  (book.json)" filter), from the command line (`zwriter path/to/book.json`, or the book's folder),
+  from the OS, and from Open Recent. Nothing is opened in the editor and the document you are
+  working on is not touched.
+- **Named paragraph styles are read from `styles.xml`** (LibreOffice files). An imported ODT used to
+  take paragraph margins, indents and line spacing only from the automatic styles in `content.xml`,
+  and only the alignment from named styles, so paragraphs in styles such as *Text body* or *Heading 1*
+  looked cramped and lost the fonts they inherit. Now the top and bottom margins, the left, right and
+  first-line indents, the line spacing (a percentage or a length) and the font family, size (also in
+  percent of the parent's), weight and italic come from the named style, followed through
+  `style:parent-style-name` to *Standard* and the document's default style, with the paragraph's own
+  (automatic) style winning. Lengths in cm, mm, in, pt and pc are understood, and a style that is its
+  own ancestor cannot hang the import. LibreOffice's *Preformatted Text* still opens as zwriter's Code
+  Block in the monospace face.
+- **Hovering a misspelled word shows suggestions.** When the pointer rests on a word with a
+  spell-check underline, a tooltip lists the top suggestions (up to five, for example
+  "Suggestions: the, ten, tech"), or "No suggestions". Right-click is still how a suggestion is
+  applied. The tooltip is only worked out when Qt asks for it (after the pointer rests), never on
+  every mouse move, and the suggestions for a word are cached, so Hunspell is asked once per word.
+  The cache is cleared when a word is added to the dictionary or ignored and when spell check is
+  turned on or off. Words without the underline (correct words, code blocks, Markdown code) and
+  spell check turned off show nothing. A comment tooltip takes precedence where both apply.
+
 ## [1.29.1] — 2026-12-07
 
 Comments polish (macOS light theme).

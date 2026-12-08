@@ -67,6 +67,7 @@ Other views (rich documents):
 A **book** is a folder with a `book.json` that lists its chapters in order. Chapters may be **ODT, Markdown or plain text** (`.odt`, `.md`, `.txt`).
 
 - **File → New Book…** or **View → Book Sidebar** (`Ctrl+Alt+B`) opens the Book sidebar; New Book creates the folder and `book.json`.
+- **File → Open Book…** opens a book from **any folder** that holds a `book.json` (it does not have to be inside the library folder, for example a synced folder). Opened books are remembered under **File → Open Recent Book** and in the sidebar's book picker, also after a restart; one whose folder is gone is shown as "(missing)" until you remove it. A `book.json` chosen in **File → Open** (or given on the command line) opens as a book too.
 - **File → New Chapter…** (also the sidebar **+** menu or right-click) adds a chapter. You choose **ODT document (.odt)**, **Markdown (.md)** or **Plain text (.txt)**. Existing files in the book folder can be added too.
 - In the sidebar, drag chapters to reorder them, press **F2** to rename, **Alt+Up** / **Alt+Down** to move a chapter, or Delete to remove it from the book (with confirmation). The Library sidebar (**View → Library Sidebar**, `Ctrl+Shift+L`) is a separate file list for a folder of Markdown and text files.
 

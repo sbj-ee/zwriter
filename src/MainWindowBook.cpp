@@ -165,7 +165,7 @@ void MainWindow::saveLibrarySettings() const
 
 void MainWindow::saveBookSettings() const
 {
-    BookSidebar::saveSettings({m_book->currentBook(), m_book->isVisibleTo(this)});
+    BookSidebar::saveSettings({m_book->currentBook(), m_book->isVisibleTo(this), m_book->recentBooks()});
 }
 
 void MainWindow::showSidebar(bool book)
@@ -615,3 +615,101 @@ bool MainWindow::exportBookEpubTo(const QString &path, const BookExport::Options
     return ok;
 }
 
+
+// ---------------------------------------------------------------------------
+// Open Book… (1.30.0): a book can live in any folder, not only under the library.
+// ---------------------------------------------------------------------------
+
+QString MainWindow::runOpenBookDialog()
+{
+    QFileDialog dlg(this, QStringLiteral("Open Book"));
+    setupNativeFileDialog(dlg);
+    dlg.setAcceptMode(QFileDialog::AcceptOpen);
+    dlg.setFileMode(QFileDialog::Directory);
+    dlg.setOption(QFileDialog::ShowDirsOnly, true);
+    dlg.setLabelText(QFileDialog::Accept, QStringLiteral("Open Book"));
+    const QString library = m_library ? m_library->rootPath() : QString();
+    dlg.setDirectory(!library.isEmpty() && QDir(library).exists() ? library : documentsStartDir());
+    if (dlg.exec() != QDialog::Accepted) {
+        return {};
+    }
+    const QStringList picked = dlg.selectedFiles();
+    return picked.isEmpty() ? QString() : picked.constFirst();
+}
+
+void MainWindow::fileOpenBook()
+{
+    const QString path = runOpenBookDialog();
+    if (path.isEmpty()) {
+        return;
+    }
+    if (openBookPath(path)) {
+        rememberDocDir(path);
+    }
+}
+
+bool MainWindow::openBookPath(const QString &path)
+{
+    QString error;
+    if (!m_book->openBook(path, &error)) {
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("Open Book"), error, QMessageBox::Ok, this);
+        box.setObjectName(QStringLiteral("openBookError"));
+        box.exec();
+        return false;
+    }
+    showSidebar(true);
+    const QString title = m_book->hasBook() ? m_book->book().title() : QString();
+    statusBar()->showMessage(
+        QStringLiteral("Opened book %1").arg(title.trimmed().isEmpty()
+                                                 ? QFileInfo(m_book->book().bookDir()).fileName()
+                                                 : title),
+        5000);
+    return true;
+}
+
+void MainWindow::openRecentBook()
+{
+    auto *act = qobject_cast<QAction *>(sender());
+    const QString path = act ? act->data().toString() : QString();
+    if (!path.isEmpty()) {
+        openBookPath(path);
+    }
+}
+
+void MainWindow::rebuildRecentBooksMenu()
+{
+    if (!m_recentBooksMenu || !m_book) {
+        return;
+    }
+    m_recentBooksMenu->clear();
+    const QStringList recent = m_book->recentBooks();
+    if (recent.isEmpty()) {
+        m_recentBooksMenu->addAction(QStringLiteral("(no recent books)"))->setEnabled(false);
+        return;
+    }
+    for (const QString &folder : recent) {
+        const bool missing = BookSidebar::recentBookMissing(folder);
+        const QString title = BookSidebar::recentBookTitle(folder);
+        QAction *act = m_recentBooksMenu->addAction(missing ? title + QStringLiteral(" (missing)") : title);
+        act->setData(folder);
+        act->setToolTip(QDir::toNativeSeparators(folder));
+        connect(act, &QAction::triggered, this, &MainWindow::openRecentBook);
+    }
+    m_recentBooksMenu->addSeparator();
+    QAction *clear = m_recentBooksMenu->addAction(QStringLiteral("Clear Recent Books"));
+    clear->setObjectName(QStringLiteral("fileClearRecentBooks"));
+    connect(clear, &QAction::triggered, this, [this]() { m_book->clearRecentBooks(); });
+}
+
+bool MainWindow::openDocumentOrBook(const QString &path, bool ask)
+{
+    const QFileInfo info(path);
+    if ((info.isFile() && BookSidebar::isManifestPath(path))
+        || (info.isDir() && BookManifest::exists(info.absoluteFilePath()))) {
+        return openBookPath(info.absoluteFilePath());
+    }
+    if (ask && !maybeSave()) {
+        return false;
+    }
+    return openPath(path);
+}

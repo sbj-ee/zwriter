@@ -17,7 +17,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.29.1 LANGUAGES CXX)
+project(zwriter VERSION 1.30.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -163,6 +163,8 @@ add_executable(zwriter
   src/HeaderFooterDialog.cpp
   src/HeaderFooterDialog.hpp
   src/SpellChecker.cpp
+  src/SpellTooltip.cpp
+  src/SpellTooltip.hpp
   src/SpellChecker.hpp
   src/WritingHighlighter.cpp
   src/WritingHighlighter.hpp
@@ -600,6 +602,28 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME codeblock COMMAND codeblock_test)
   set_tests_properties(codeblock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # Named styles (1.30.0): paragraph margins, indents, line spacing and fonts from
+  # styles.xml through the parent chain; a LibreOffice-made fixture and hand-built files.
+  add_executable(odt_styles_test
+    tests/odt_styles_test.cpp
+    src/DocumentMeta.cpp
+    src/DocumentIo.cpp
+    src/Annotations.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/PrintLayout.cpp
+    src/WritingHighlighter.cpp
+    src/MarkdownSyntax.cpp
+    src/Theme.cpp
+  )
+  target_include_directories(odt_styles_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
+  target_compile_definitions(odt_styles_test PRIVATE ZW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(odt_styles_test PRIVATE Qt6::Widgets)
+  add_test(NAME odt_styles COMMAND odt_styles_test)
+  set_tests_properties(odt_styles PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   # Comments (1.28.1): office:annotation / annotation-end survive open and save.
   add_executable(annotations_test
     tests/annotations_test.cpp
@@ -621,6 +645,31 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME annotations COMMAND annotations_test)
   set_tests_properties(annotations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # Spell-check hover tooltip (1.30.0): suggestion cache, tooltip text, and the
+  # editor's hit test. A test backend stands in for Hunspell.
+  add_executable(spell_tooltip_test
+    tests/spell_tooltip_test.cpp
+    src/SpellChecker.cpp
+    src/SpellTooltip.cpp
+    src/PageWidgets.cpp
+    src/TableColumns.cpp
+    src/WritingHighlighter.cpp
+    src/MarkdownSyntax.cpp
+    src/Annotations.cpp
+    src/DocumentIo.cpp
+    src/DocumentMeta.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/PrintLayout.cpp
+    src/Theme.cpp
+  )
+  target_include_directories(spell_tooltip_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZWRITER_GENERATED_DIR})
+  target_link_libraries(spell_tooltip_test PRIVATE Qt6::Widgets)
+  add_test(NAME spell_tooltip COMMAND spell_tooltip_test)
+  set_tests_properties(spell_tooltip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_STYLE_OVERRIDE=Fusion")
+
   # Editing comments (1.29.0): insert, edit, reply, resolve, delete, the pane.
   add_executable(comments_test
     tests/comments_test.cpp
@@ -631,6 +680,7 @@ if(ZWRITER_BUILD_TESTS)
     src/CommentsPane.cpp
     src/CommentsPane.hpp
     src/PageWidgets.cpp
+    src/SpellTooltip.cpp
     src/PageWidgets.hpp
     src/TableColumns.cpp
     src/DocumentMeta.cpp

@@ -15,6 +15,7 @@
 #include <QImage>
 #include <QBuffer>
 #include <QFile>
+#include <QMap>
 #include <QHash>
 #include <QIODevice>
 #include <QFileInfo>
@@ -950,14 +951,6 @@ QString cssFontFamilies(const QString &family)
     return out.join(QLatin1Char(','));
 }
 
-// Paragraph alignment of the common (named) styles in styles.xml, e.g.
-// LibreOffice's centred "Title" or a justified "Text_20_body", with each
-// style's parent so automatic styles in content.xml can inherit it.
-struct OdtAlignStyle {
-    QString align;  // "left" / "center" / "right" / "justify"; empty = inherit
-    QString parent;
-};
-
 // fo:text-align -> the CSS value zwriter uses; empty for missing/unknown.
 // start/end are taken as left/right (zwriter documents are left-to-right).
 QString odtAlignToCss(QStringView value)
@@ -975,44 +968,6 @@ QString odtAlignToCss(QStringView value)
     return QString();
 }
 
-QHash<QString, OdtAlignStyle> odtCommonAlignStyles(const QByteArray &stylesXml)
-{
-    QHash<QString, OdtAlignStyle> out;
-    if (stylesXml.isEmpty()) {
-        return out;
-    }
-    QXmlStreamReader r(stylesXml);
-    bool inCommon = false; // office:styles only: styles.xml's automatic styles
-                           // (header/footer paragraphs) reuse names like "P1"
-    QString current;
-    while (!r.atEnd()) {
-        const auto token = r.readNext();
-        if (token == QXmlStreamReader::StartElement) {
-            if (r.name() == QLatin1String("styles") && r.prefix() == QLatin1String("office")) {
-                inCommon = true;
-            } else if (inCommon && r.name() == QLatin1String("style")) {
-                const auto attrs = r.attributes();
-                current = attrs.value(QStringLiteral("style:name")).toString();
-                OdtAlignStyle st;
-                st.parent = attrs.value(QStringLiteral("style:parent-style-name")).toString();
-                out.insert(current, st);
-            } else if (inCommon && !current.isEmpty() && r.name() == QLatin1String("paragraph-properties")) {
-                const QString css = odtAlignToCss(r.attributes().value(QStringLiteral("fo:text-align")));
-                if (!css.isEmpty()) {
-                    out[current].align = css;
-                }
-            }
-        } else if (token == QXmlStreamReader::EndElement) {
-            if (r.name() == QLatin1String("styles") && r.prefix() == QLatin1String("office")) {
-                inCommon = false;
-            } else if (r.name() == QLatin1String("style")) {
-                current.clear();
-            }
-        }
-    }
-    return out;
-}
-
 // Convert a slice of ODT content.xml into simple HTML for QTextDocument.
 // Parses automatic styles for font-family / size / weight / style so ODT
 // round-trip preserves the hide-away toolbar font choices.
@@ -1021,7 +976,9 @@ QHash<QString, OdtAlignStyle> odtCommonAlignStyles(const QByteArray &stylesXml)
 // text collapses to one space, leading space in a paragraph is dropped;
 // text:s / text:tab / text:line-break are explicit) and every paragraph is
 // emitted with white-space:pre-wrap so Qt keeps exactly what we produce.
-// `stylesXml` (optional) supplies the alignment of named styles.
+// `stylesXml` (optional) supplies the named (common) styles: paragraph margins,
+// indents, line spacing, font and alignment, resolved through the parent chain
+// (1.30.0; before, only the alignment).
 // `images`: package members (e.g. "Pictures/1.png") that hold a decodable
 // image; draw:image elements pointing elsewhere are skipped.
 QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteArray(),
@@ -1040,6 +997,13 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
         bool breakBefore = false; // manual page break before the paragraph
         int headingLevel = 0;     // from a Heading_20_N (parent) style
         QString geometryCss;      // margins, text-indent, line-height (1.7.0)
+        // 1.30.0: paragraph properties as set on this style itself; resolved
+        // through style:parent-style-name and the default style further down.
+        QString family;           // style:family ("paragraph", or empty: taken as one)
+        QMap<QString, QString> geo; // CSS property -> value: margin-*, text-indent, line-height
+        int boldState = -1;       // -1 not set here, 0 normal weight, 1 bold
+        int italicState = -1;     // -1 not set here, 0 normal, 1 italic
+        bool codeBlock = false;   // Preformatted Text, or based on it (any depth) (1.30.0)
     };
 
     struct ListInfo {
@@ -1047,20 +1011,47 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
         QString type; // HTML list type: disc/circle/square or 1/a/A/i/I
     };
 
-    QHash<QString, StyleInfo> styles;
+    QHash<QString, StyleInfo> autoStyles; // content.xml's automatic styles
     QHash<QString, QHash<int, ListInfo>> listStyles; // list style -> level -> look
-    {
-        QXmlStreamReader pass1(xml);
+    // The named styles of styles.xml (office:styles) and its paragraph
+    // default-style, read by the same code as the automatic styles.
+    QHash<QString, StyleInfo> commonStyles;
+    const QString defaultParagraphKey = QStringLiteral("<default-paragraph>");
+    // `common`: the document is styles.xml; only its office:styles part counts
+    // (its automatic styles belong to headers and footers and reuse names like "P1").
+    const auto scanStyles = [&](const QByteArray &doc, bool common) {
+        QHash<QString, StyleInfo> &styles = common ? commonStyles : autoStyles;
+        QXmlStreamReader pass1(doc);
         QString currentStyle;
         QString currentListStyle;
+        bool inCommon = !common;
         while (!pass1.atEnd()) {
             const auto token = pass1.readNext();
+            if (common && pass1.name() == QLatin1String("styles") && pass1.prefix() == QLatin1String("office")) {
+                if (token == QXmlStreamReader::StartElement) {
+                    inCommon = true;
+                } else if (token == QXmlStreamReader::EndElement) {
+                    inCommon = false;
+                }
+                continue;
+            }
+            if (!inCommon) {
+                continue;
+            }
             if (token == QXmlStreamReader::StartElement) {
                 const QStringView name = pass1.name();
-                if (name == QLatin1String("style")) {
+                if (name == QLatin1String("default-style")) {
+                    // What a style without a parent starts from. Only the paragraph one matters here.
+                    if (common
+                        && pass1.attributes().value(QStringLiteral("style:family")) == QLatin1String("paragraph")) {
+                        currentStyle = defaultParagraphKey;
+                        styles.insert(currentStyle, StyleInfo());
+                    }
+                } else if (name == QLatin1String("style")) {
                     const auto attrs = pass1.attributes();
                     currentStyle = attrs.value(QStringLiteral("style:name")).toString();
                     StyleInfo info = styles.value(currentStyle);
+                    info.family = attrs.value(QStringLiteral("style:family")).toString();
                     info.parent = attrs.value(QStringLiteral("style:parent-style-name")).toString();
                     info.headingLevel = headingLevelFromStyleName(currentStyle);
                     if (info.headingLevel == 0) {
@@ -1072,6 +1063,9 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                             attrs.value(QStringLiteral("style:default-outline-level")).toInt();
                     }
                     styles.insert(currentStyle, info);
+                } else if (common && name != QLatin1String("text-properties")
+                           && name != QLatin1String("paragraph-properties")) {
+                    continue; // list styles of styles.xml are not read (as before)
                 } else if (name == QLatin1String("list-style")) {
                     currentListStyle = pass1.attributes().value(QStringLiteral("style:name")).toString();
                 } else if ((name == QLatin1String("list-level-style-bullet")
@@ -1117,6 +1111,9 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                         || weight == QLatin1String("800") || weight == QLatin1String("900")) {
                         info.bold = true;
                     }
+                    if (!weight.isEmpty()) {
+                        info.boldState = info.bold ? 1 : 0;
+                    }
                     static const QRegularExpression weightRe(QStringLiteral("^(normal|bold|[1-9]00)$"));
                     if (weightRe.match(weight).hasMatch()) {
                         info.fontWeight = weight;
@@ -1124,6 +1121,9 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                     const QString fstyle = attrs.value(QStringLiteral("fo:font-style")).toString().toLower();
                     if (fstyle == QLatin1String("italic") || fstyle == QLatin1String("oblique")) {
                         info.italic = true;
+                    }
+                    if (!fstyle.isEmpty()) {
+                        info.italicState = info.italic ? 1 : 0;
                     }
                     const QString underline =
                         attrs.value(QStringLiteral("style:text-underline-style")).toString().toLower();
@@ -1154,84 +1154,219 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                         info.breakBefore = true;
                     }
                     // Indents and spacing (fo:margin-*, fo:text-indent) and
-                    // line spacing as CSS for Qt's HTML importer.
+                    // line spacing as CSS for Qt's HTML importer. Lengths in cm,
+                    // mm, in, pt, pc or px; a percentage margin is not read.
                     static const char *const geo[][2] = {
                         {"fo:margin-left", "margin-left"}, {"fo:margin-right", "margin-right"},
                         {"fo:margin-top", "margin-top"},   {"fo:margin-bottom", "margin-bottom"},
                         {"fo:text-indent", "text-indent"}};
+                    const QStringView shorthand = attrs.value(QStringLiteral("fo:margin")); // all four sides
                     for (const auto &g : geo) {
-                        const QStringView v = attrs.value(QLatin1String(g[0]));
-                        if (!v.isEmpty()) {
+                        QStringView v = attrs.value(QLatin1String(g[0]));
+                        if (v.isEmpty() && !shorthand.isEmpty() && QLatin1String(g[1]).startsWith(QLatin1String("margin"))) {
+                            v = shorthand;
+                        }
+                        if (!v.isEmpty() && !v.endsWith(QLatin1Char('%'))) {
                             const bool neg = v.startsWith(QLatin1Char('-'));
                             const double px = Images::odfLengthToPx(neg ? v.mid(1) : v);
-                            info.geometryCss += QStringLiteral("%1:%2px;").arg(QLatin1String(g[1]))
-                                                    .arg(neg ? -px : px, 0, 'f', 2);
+                            info.geo.insert(QLatin1String(g[1]),
+                                            QStringLiteral("%1px").arg(neg ? -px : px, 0, 'f', 2));
                         }
                     }
-                    QString lh = attrs.value(QStringLiteral("fo:line-height")).toString();
+                    QString lh = attrs.value(QStringLiteral("fo:line-height")).toString().trimmed();
                     if (lh.isEmpty()) {
-                        lh = attrs.value(QStringLiteral("style:line-height")).toString();
+                        lh = attrs.value(QStringLiteral("style:line-height")).toString().trimmed();
                     }
                     if (lh.endsWith(QLatin1Char('%'))) {
                         const int pct = lh.chopped(1).toInt();
-                        if (pct > 0 && pct != 100) {
-                            info.geometryCss += QStringLiteral("line-height:%1%;").arg(pct);
+                        if (pct > 0) {
+                            info.geo.insert(QStringLiteral("line-height"), QStringLiteral("%1%").arg(pct));
+                        }
+                    } else if (!lh.isEmpty() && lh != QLatin1String("normal")) {
+                        const double px = Images::odfLengthToPx(lh); // an exact line height
+                        if (px > 0) {
+                            info.geo.insert(QStringLiteral("line-height"), QStringLiteral("%1px").arg(px, 0, 'f', 2));
                         }
                     }
                     styles.insert(currentStyle, info);
                 }
             } else if (token == QXmlStreamReader::EndElement) {
-                if (pass1.name() == QLatin1String("style")) {
+                if (pass1.name() == QLatin1String("style") || pass1.name() == QLatin1String("default-style")) {
                     currentStyle.clear();
                 } else if (pass1.name() == QLatin1String("list-style")) {
                     currentListStyle.clear();
                 }
             }
         }
+    };
+    scanStyles(xml, false);
+    if (!stylesXml.isEmpty()) {
+        scanStyles(stylesXml, true);
     }
+    QHash<QString, StyleInfo> &styles = autoStyles; // resolved in place below
 
-    // Alignment is inherited through style:parent-style-name: an automatic
-    // style in content.xml, then the common styles of styles.xml. A paragraph
-    // may also name a common style directly (text:style-name="Title").
+    // Paragraph properties are inherited (1.30.0): an automatic style of
+    // content.xml, then the named styles of styles.xml through
+    // style:parent-style-name, then the paragraph default-style. The first style
+    // on the way that sets a property wins; a paragraph may also name a common
+    // style directly (text:style-name="Title"). A paragraph with no style (or a
+    // name nobody defines) starts from "Standard" and the default style.
     {
-        const QHash<QString, OdtAlignStyle> common = odtCommonAlignStyles(stylesXml);
-        auto inherited = [&](QString name) -> QString {
-            for (int depth = 0; depth < 16 && !name.isEmpty(); ++depth) {
-                const auto own = styles.constFind(name);
-                if (own != styles.constEnd()) {
-                    if (!own->align.isEmpty()) {
-                        return own->align;
-                    }
-                    name = own->parent;
-                    continue;
+        for (auto it = commonStyles.begin(); it != commonStyles.end(); ++it) {
+            if (it.key() != defaultParagraphKey && !styles.contains(it.key())) {
+                StyleInfo info = it.value();
+                info.headingLevel = 0; // a heading is made by text:h, as before
+                if (!(info.family.isEmpty() || info.family == QLatin1String("paragraph"))) {
+                    // Only paragraph styles carry their properties; the character styles
+                    // of styles.xml keep the old behavior (spans read their own style).
+                    StyleInfo bare;
+                    bare.parent = info.parent;
+                    bare.family = info.family;
+                    bare.align = info.align;
+                    info = bare;
                 }
-                const auto c = common.constFind(name);
-                if (c == common.constEnd()) {
-                    break;
-                }
-                if (!c->align.isEmpty()) {
-                    return c->align;
-                }
-                name = c->parent;
-            }
-            return QString();
-        };
-        for (auto it = common.constBegin(); it != common.constEnd(); ++it) {
-            if (!styles.contains(it.key())) {
-                StyleInfo info;
-                info.parent = it->parent;
-                info.align = it->align;
                 styles.insert(it.key(), info);
             }
         }
-        for (auto it = styles.begin(); it != styles.end(); ++it) {
-            if (it->align.isEmpty()) {
-                it->align = inherited(it->parent);
+        const StyleInfo defaultPara = commonStyles.value(defaultParagraphKey);
+        const bool haveDefault = commonStyles.contains(defaultParagraphKey);
+        const auto isParagraph = [](const StyleInfo &i) {
+            return i.family.isEmpty() || i.family == QLatin1String("paragraph");
+        };
+        // The style, its parents (a cycle or a missing parent ends the chain),
+        // then the default style.
+        const auto chainOf = [&](const QString &name) {
+            QList<const StyleInfo *> chain;
+            QSet<QString> seen;
+            QString n = name;
+            while (!n.isEmpty() && !seen.contains(n) && chain.size() < 32) {
+                seen.insert(n);
+                const auto it = styles.constFind(n);
+                if (it == styles.constEnd()) {
+                    break;
+                }
+                chain.append(&*it);
+                n = it->parent;
+            }
+            if (haveDefault) {
+                chain.append(&defaultPara);
+            }
+            return chain;
+        };
+        // A length in points: "12pt", "0.5cm", "0.2in"; a percentage is of `base`.
+        const auto toPoints = [](const QString &value, double base, bool *ok) {
+            const QString v = value.trimmed();
+            *ok = false;
+            if (v.endsWith(QLatin1Char('%'))) {
+                bool n = false;
+                const double pct = v.chopped(1).toDouble(&n);
+                *ok = n && pct > 0;
+                return base * pct / 100.0;
+            }
+            const double px = Images::odfLengthToPx(v);
+            *ok = px > 0;
+            return px * 72.0 / 96.0;
+        };
+        struct Resolved {
+            QString align, family, size, weight;
+            bool bold = false, italic = false;
+            QMap<QString, QString> geo;
+        };
+        const auto resolve = [&](const QList<const StyleInfo *> &chain) {
+            Resolved r;
+            for (const StyleInfo *st : chain) { // nearest first
+                if (r.align.isEmpty()) {
+                    r.align = st->align;
+                }
+                if (r.family.isEmpty()) {
+                    r.family = st->fontFamily;
+                }
+                if (r.weight.isEmpty() && !st->fontWeight.isEmpty()) {
+                    r.weight = st->fontWeight;
+                    r.bold = st->boldState == 1;
+                } else if (r.weight.isEmpty() && st->boldState >= 0) {
+                    r.weight = st->boldState == 1 ? QStringLiteral("bold") : QStringLiteral("normal");
+                    r.bold = st->boldState == 1;
+                }
+                for (auto g = st->geo.constBegin(); g != st->geo.constEnd(); ++g) {
+                    if (!r.geo.contains(g.key())) {
+                        r.geo.insert(g.key(), g.value());
+                    }
+                }
+            }
+            // Italic: the nearest style that says either way.
+            for (const StyleInfo *st : chain) {
+                if (st->italicState >= 0) {
+                    r.italic = st->italicState == 1;
+                    break;
+                }
+            }
+            // Font size from the farthest ancestor down, so a percentage ("130%") is of its parent's.
+            double size = 0;
+            for (auto it = chain.crbegin(); it != chain.crend(); ++it) {
+                if (!(*it)->fontSize.isEmpty()) {
+                    bool ok = false;
+                    const double pt = toPoints((*it)->fontSize, size > 0 ? size : 12.0, &ok);
+                    if (ok) {
+                        size = pt;
+                    }
+                }
+            }
+            if (size > 0) {
+                r.size = QString::number(size, 'g', 5) + QStringLiteral("pt");
+            }
+            return r;
+        };
+        QHash<QString, Resolved> resolved;
+        for (auto it = styles.constBegin(); it != styles.constEnd(); ++it) {
+            if (isParagraph(it.value())) {
+                resolved.insert(it.key(), resolve(chainOf(it.key())));
             }
         }
+        // No style at all: Standard (when the document has one) and the default style.
+        if (!resolved.contains(QString())) {
+            resolved.insert(QString(), resolve(chainOf(QStringLiteral("Standard"))));
+        }
+        const auto apply = [](StyleInfo &info, const Resolved &r) {
+            info.align = r.align == QLatin1String("left") ? QString() : r.align; // the default: nothing to say
+            info.fontFamily = r.family;
+            info.fontSize = r.size;
+            info.fontWeight = r.weight;
+            info.bold = r.bold;
+            info.italic = r.italic;
+            info.geo = r.geo;
+        };
+        for (auto it = resolved.constBegin(); it != resolved.constEnd(); ++it) {
+            apply(styles[it.key()], it.value());
+        }
+        // LibreOffice's Preformatted Text, and any style based on it however
+        // many levels down (automatic styles of automatic styles), is a zwriter
+        // Code Block: its face and size are zwriter's monospace chain, whatever
+        // the file's style or the document default style says.
         for (auto it = styles.begin(); it != styles.end(); ++it) {
-            if (it->align == QLatin1String("left")) {
-                it->align.clear(); // the default: nothing to say
+            bool code = it.key() == ParagraphStyles::codeBlockName();
+            QSet<QString> seen;
+            QString n = it->parent;
+            while (!code && !n.isEmpty() && !seen.contains(n) && seen.size() < 32) {
+                seen.insert(n);
+                code = n == ParagraphStyles::codeBlockName();
+                n = styles.value(n).parent;
+            }
+            it->codeBlock = code;
+            if (code) {
+                it->fontFamily.clear();
+                it->fontSize.clear();
+            }
+        }
+        // The CSS for margins, indents and line spacing, in a fixed order.
+        for (auto it = styles.begin(); it != styles.end(); ++it) {
+            it->geometryCss.clear();
+            for (const char *key : {"margin-left", "margin-right", "margin-top", "margin-bottom", "text-indent",
+                                    "line-height"}) {
+                const QString v = it->geo.value(QLatin1String(key));
+                if (!v.isEmpty() && !(QLatin1String(key) == QLatin1String("line-height") && v == QLatin1String("100%"))) {
+                    it->geometryCss += QStringLiteral("%1:%2;").arg(QLatin1String(key), v);
+                }
             }
         }
     }
@@ -1357,11 +1492,14 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
     // come from the style when the paragraph has none of its own.
     auto codeBlockCss = [&](const QString &styleName, const StyleInfo &info) -> QString {
         const bool direct = styleName == ParagraphStyles::codeBlockName();
-        if (!direct && info.parent != ParagraphStyles::codeBlockName()) {
+        // info.codeBlock: Preformatted Text anywhere in the style's parent chain.
+        if (!direct && !info.codeBlock) {
             return QString();
         }
         QString css;
-        if (direct) { // blockCss() already marks the derived (zwriter-written) case
+        if (direct || info.parent != ParagraphStyles::codeBlockName()) {
+            // Direct Preformatted Text, or one reached through two or more
+            // styles: blockCss() marks only a direct parent.
             for (int i = 0; i < ParagraphStyles::named().size(); ++i) {
                 if (ParagraphStyles::named().at(i).name == ParagraphStyles::codeBlockName()) {
                     css += QStringLiteral("-qt-user-state:%1;").arg(kNamedStyleState + i);
@@ -1399,7 +1537,9 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
 
     auto openParagraph = [&](int level, const QString &styleName) {
         closeParagraph();
-        const StyleInfo info = styles.value(styleName);
+        // An unstyled paragraph, or one naming a style nobody defines, inherits
+        // from Standard and the default style.
+        const StyleInfo info = styles.contains(styleName) ? styles.value(styleName) : styles.value(QString());
         if (level == 0) {
             level = info.headingLevel;
         }

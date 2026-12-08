@@ -1,5 +1,6 @@
 #include "PageWidgets.hpp"
 #include "Annotations.hpp"
+#include "SpellTooltip.hpp"
 #include <cmath>
 #include <QTextLayout>
 #include "DocumentIo.hpp"
@@ -550,11 +551,81 @@ bool PageTextEdit::event(QEvent *event)
         const QString tip = Annotations::tooltipText(Annotations::at(document(), cursorForPosition(he->pos()).position()));
         if (!tip.isEmpty()) {
             QToolTip::showText(he->globalPos(), tip, this);
+            m_commentTooltipShown = true;
+            m_spellTooltipShown = false; // the tooltip on screen is the comment's
             return true;
         }
+        // No comment here: take down a comment tooltip this editor put up, but
+        // leave a spell tooltip (handled below) or any other tooltip alone.
+        if (m_commentTooltipShown) {
+            QToolTip::hideText();
+            m_commentTooltipShown = false;
+        }
+    }
+    if (event->type() == QEvent::ToolTip && !m_showComments && m_commentTooltipShown) {
+        // Comments were switched off while their tooltip was up.
         QToolTip::hideText();
+        m_commentTooltipShown = false;
+    }
+    if (event->type() == QEvent::ToolTip && m_spellTooltipProvider) {
+        auto *he = static_cast<QHelpEvent *>(event);
+        const QString tip = spellTooltipAt(he->pos());
+        if (!tip.isEmpty()) {
+            QToolTip::showText(he->globalPos(), tip, this);
+            m_spellTooltipShown = true;
+            m_commentTooltipShown = false;
+            return true;
+        }
+        // Moved off the misspelled word: take down a spell tooltip this editor
+        // put up, but leave any other tooltip (a comment's, the widget's) alone.
+        if (m_spellTooltipShown) {
+            QToolTip::hideText();
+            m_spellTooltipShown = false;
+        }
     }
     return QTextEdit::event(event);
+}
+
+QString PageTextEdit::spellTooltipAt(const QPoint &viewportPos) const
+{
+    if (!m_spellTooltipProvider || !document()) {
+        return {};
+    }
+    // Viewport pixels -> document coordinates: undo the view zoom and add the
+    // scroll offset (as docPoint() does for the mouse).
+    const QPointF docPos = QPointF(viewportPos) / m_zoom + scrollOffset();
+    // Only a point on a glyph counts (not the margin beside a line or the gap
+    // between lines).
+    const int hit = document()->documentLayout()->hitTest(docPos, Qt::ExactHit);
+    if (hit < 0) {
+        return {};
+    }
+    const QTextBlock block = document()->findBlock(hit);
+    if (!block.isValid() || !block.layout()) {
+        return {};
+    }
+    const int inBlock = hit - block.position();
+    // The underline is drawn by the highlighter, which keeps its formats on the
+    // block's layout, not in the document. Checking it (rather than asking the
+    // spell checker) also skips code blocks and Markdown code, which are not
+    // spell checked.
+    bool underlined = false;
+    const QList<QTextLayout::FormatRange> ranges = block.layout()->formats();
+    for (const QTextLayout::FormatRange &r : ranges) {
+        if (inBlock >= r.start && inBlock < r.start + r.length
+            && r.format.underlineStyle() == QTextCharFormat::SpellCheckUnderline) {
+            underlined = true;
+            break;
+        }
+    }
+    if (!underlined) {
+        return {};
+    }
+    const QString word = SpellTooltip::wordAt(block.text(), inBlock);
+    if (word.isEmpty()) {
+        return {};
+    }
+    return m_spellTooltipProvider(word);
 }
 
 void PageTextEdit::rebuildCommentHighlights()

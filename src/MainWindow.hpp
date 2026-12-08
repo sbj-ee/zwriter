@@ -109,6 +109,15 @@ public:
     // plain text and are saved back as plain text.
     void openExternalFile(const QString &path);
 
+    // Books anywhere on disk (1.30.0). File > Open Book… is a folder chooser:
+    // it asks for a folder that holds a book.json (the dialog cannot pick the
+    // book.json file itself); the book joins the recent
+    // books and the Book sidebar shows it. False, with a message box saying
+    // why, when there is no book.json there. A book.json handed to File > Open,
+    // the command line or the OS is opened this way too, not as text.
+    bool openBookPath(const QString &path);
+    void fileOpenBook();
+
     // zwriter::UpdateHost (the in-app updater's view of this window).
     bool hasUnsavedChanges() const override { return m_dirty; }
     QStringList restartArguments() const override;
@@ -149,6 +158,8 @@ public:
     bool isMarkdownMode() const { return m_markdownMode; }
     QStringList recentFilesForTest() const { return m_recentFiles; }
     bool openPathForTest(const QString &path) { return openPath(path); }
+    QMenu *recentBooksMenuForTest() const { return m_recentBooksMenu; }
+    class BookSidebar *bookSidebarForTest() const { return m_book; }
     // File > Close (1.28.0). When set, maybeSave uses this instead of the
     // Save / Don't Save / Cancel box (one use, then cleared).
     enum class UnsavedPrompt { Save, Discard, Cancel };
@@ -288,6 +299,13 @@ private slots:
     void fileProperties();
     void openRecentFile();
     void clearRecentFiles();
+    void openRecentBook();
+    void rebuildRecentBooksMenu();
+    // Opens a path chosen as a document: a book.json (or a folder holding one)
+    // opens as a book, anything else as a document. `ask` = run the unsaved
+    // changes prompt first (only a document replaces the open one).
+    bool openDocumentOrBook(const QString &path, bool ask);
+    QString runOpenBookDialog();
     void insertTable();
     bool moveToAdjacentCell(bool forward);
     void editHeaderFooter();
@@ -476,6 +494,7 @@ private:
     QMenu *m_fileMenu = nullptr;
     QMenu *m_viewMenu = nullptr;
     QMenu *m_recentMenu = nullptr;
+    QMenu *m_recentBooksMenu = nullptr;
     QTimer *m_hideTimer = nullptr;
     QMenu *m_editMenu = nullptr;
     QMenu *m_formatMenu = nullptr;

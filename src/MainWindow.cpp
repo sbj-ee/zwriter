@@ -334,6 +334,7 @@ MainWindow::MainWindow(QWidget *parent)
         m_library->setRootPath(lib.rootPath);
         m_library->setVisible(lib.visible);
         const BookSidebar::Settings book = BookSidebar::loadSettings();
+        m_book->setRecentBooks(book.recent); // before the root: outside books are picked from them
         m_book->selectBookOnLoad(book.currentBook);
         m_book->setRootPath(lib.rootPath); // books are subfolders of the library
         m_book->setVisible(book.visible && !lib.visible);
@@ -349,6 +350,11 @@ MainWindow::MainWindow(QWidget *parent)
         showSidebar(true);
     });
     connect(m_book, &BookSidebar::currentBookChanged, this, [this]() { saveBookSettings(); });
+    connect(m_book, &BookSidebar::recentBooksChanged, this, [this]() {
+        saveBookSettings();
+        rebuildRecentBooksMenu();
+    });
+    connect(m_book, &BookSidebar::openBookRequested, this, &MainWindow::fileOpenBook);
     // A generated table of contents follows the book: reorders, renames,
     // chapters added or removed.
     connect(m_book, &BookSidebar::bookChanged, this, [this]() {
@@ -413,6 +419,9 @@ MainWindow::MainWindow(QWidget *parent)
         QSettings().value(QStringLiteral("view/keySounds"), false).toBool());
     m_spellChecker = new SpellChecker(this);
     m_spellChecker->setEnabled(m_spellCheck);
+    m_editor->setSpellTooltipProvider([this](const QString &word) {
+        return m_spellChecker ? m_spellChecker->tooltipFor(word) : QString();
+    });
     m_highlighter = new WritingHighlighter(m_editor->document());
     m_highlighter->setMisspelledFunction([this](const QString &word) {
         return m_spellChecker && m_spellChecker->isEnabled() && m_spellChecker->isAvailable()
@@ -738,6 +747,11 @@ void MainWindow::buildFileMenu()
     openAct->setShortcut(QKeySequence::Open);
     connect(openAct, &QAction::triggered, this, &MainWindow::fileOpen);
 
+    auto *openBookAct = m_fileMenu->addAction(QStringLiteral("Open &Book…"));
+    openBookAct->setObjectName(QStringLiteral("fileOpenBook"));
+    openBookAct->setToolTip(QStringLiteral("Open a book from any folder that holds a book.json"));
+    connect(openBookAct, &QAction::triggered, this, &MainWindow::fileOpenBook);
+
     m_recentMenu = m_fileMenu->addMenu(QStringLiteral("Open &Recent"));
     rebuildRecentMenu();
     // Files deleted or moved since the list was built drop out whenever the
@@ -749,6 +763,11 @@ void MainWindow::buildFileMenu()
             saveSettings();
         }
     });
+
+    m_recentBooksMenu = m_fileMenu->addMenu(QStringLiteral("Open Recent Boo&k"));
+    m_recentBooksMenu->setObjectName(QStringLiteral("fileRecentBooks"));
+    rebuildRecentBooksMenu();
+    connect(m_fileMenu, &QMenu::aboutToShow, this, [this]() { rebuildRecentBooksMenu(); });
 
     m_fileMenu->addSeparator();
 
