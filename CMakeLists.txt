@@ -526,7 +526,7 @@ if(ZWRITER_BUILD_TESTS)
   target_compile_definitions(nested_scripts_test PRIVATE ZW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(nested_scripts_test PRIVATE Qt6::Widgets Qt6::PrintSupport)
   add_test(NAME nested_scripts COMMAND nested_scripts_test)
-  set_tests_properties(nested_scripts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_STYLE_OVERRIDE=Fusion;ZW_DUMP_GRAB=1" TIMEOUT 600)
+  set_tests_properties(nested_scripts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_STYLE_OVERRIDE=Fusion" TIMEOUT 600)
 
   add_executable(captions_test
     tests/captions_test.cpp
