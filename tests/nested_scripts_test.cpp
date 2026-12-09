@@ -296,6 +296,16 @@ Glyph render(const QString &stack, qreal pointSize, qreal zoom, bool reference, 
     }
     Glyph g;
     ink(img, firstRight + 2, img.width(), &g.top, &g.bot, &g.left, &g.right);
+    if (qEnvironmentVariableIsSet("ZW_DUMP_GRAB") && pointSize > 20 && zoom > 1.5 && zoom < 1.7 && lineHeightPercent == 0 && stack == QLatin1String("^_")) {
+        std::printf("--- grab %s ref=%d firstRight=%d img %dx%d\n", qPrintable(stack), int(reference), firstRight, img.width(), img.height());
+        for (int y = 0; y < img.height(); y += 3) {
+            QByteArray row;
+            for (int x = 0; x < qMin(img.width(), firstRight + 80); x += 2) {
+                row += qGray(img.pixel(x, y)) < 200 ? '#' : '.';
+            }
+            std::printf("%s\n", row.constData());
+        }
+    }
     return g;
 }
 
