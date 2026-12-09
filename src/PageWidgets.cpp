@@ -1,4 +1,5 @@
 #include "PageWidgets.hpp"
+#include "Scripts.hpp"
 #include "Annotations.hpp"
 #include "SpellTooltip.hpp"
 #include <cmath>
@@ -195,7 +196,46 @@ int PageTextEdit::insertImagesFromMimeData(const QMimeData *source)
     return inserted;
 }
 
+QMimeData *PageTextEdit::createMimeDataFromSelection() const
+{
+    QMimeData *mime = QTextEdit::createMimeDataFromSelection();
+    const QTextCursor c = textCursor();
+    if (!mime || !c.hasSelection() || !acceptRichText()) {
+        return mime;
+    }
+    const QByteArray payload = Scripts::mimePayload(document(), c.selectionStart(), c.selectionEnd());
+    if (payload.isEmpty()) {
+        return mime;
+    }
+    // Qt's own mime object lists only the formats it makes itself, so the
+    // extra format goes onto a plain copy of it (only for a selection that has
+    // nested runs).
+    auto *out = new QMimeData;
+    for (const QString &format : mime->formats()) {
+        out->setData(format, mime->data(format));
+    }
+    out->setData(QString::fromLatin1(Scripts::kMimeType), payload);
+    delete mime;
+    return out;
+}
+
 void PageTextEdit::insertFromMimeData(const QMimeData *source)
+{
+    // The clipboard's HTML knows one script level: nested ones (1.31.0) come
+    // back from their own format, in the same undo step as the paste.
+    if (!source || !acceptRichText() || !source->hasFormat(QString::fromLatin1(Scripts::kMimeType))) {
+        insertMimeContents(source);
+        return;
+    }
+    QTextCursor edit = textCursor();
+    edit.beginEditBlock();
+    const int start = textCursor().selectionStart();
+    insertMimeContents(source);
+    Scripts::applyFromMime(source, document(), start, textCursor().position());
+    edit.endEditBlock();
+}
+
+void PageTextEdit::insertMimeContents(const QMimeData *source)
 {
     // Image files, or bare image data. Image data that comes with text (some
     // apps add a bitmap rendering of copied text) pastes as the text.

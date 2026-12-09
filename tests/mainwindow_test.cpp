@@ -48,6 +48,7 @@
 #include <QHash>
 #include <QScrollBar>
 #include "ParagraphStyles.hpp"
+#include "Scripts.hpp"
 #include "PrintLayout.hpp"
 #include "StyleFonts.hpp"
 #include "StylesDialog.hpp"
@@ -3157,9 +3158,10 @@ void testSubSuperscript(const QString &root)
     sub->trigger();
     check(!sub->isChecked(), "Z subscript off again");
     QTest::keyClicks(ed, QStringLiteral("O; the area is x"));
-    sub->trigger();
+    // 1.31.0: the opposite key nests instead of replacing (see testNestedScripts);
+    // on normal text it is the one level, as before.
     sup->trigger();
-    check(sup->isChecked() && !sub->isChecked(), "Z superscript turns subscript off (exclusive)");
+    check(sup->isChecked() && !sub->isChecked(), "Z Ctrl+. on normal text: superscript only");
     QTest::keyClicks(ed, QStringLiteral("2"));
     sup->trigger();
     QTest::keyClicks(ed, QStringLiteral(" m, and E = mc"));
@@ -3220,6 +3222,172 @@ void testSubSuperscript(const QString &root)
     ed->document()->setModified(false);
 }
 
+
+// 1.31.0: nested subscripts and superscripts. The opposite key adds a level
+// (a subscript inside a superscript), the same key takes it off, at most three
+// levels; over a selection the run at the cursor decides; undo and redo; the
+// ODT round trip. The diode equation i_D = I_0(e^(v_D/ηV_T) − 1).
+void testNestedScripts(const QString &root)
+{
+    MainWindow w;
+    w.resize(1000, 640);
+    w.show();
+    QApplication::processEvents();
+    QTextEdit *ed = editorOf(w);
+    QAction *sub = w.subscriptAction();
+    QAction *sup = w.superscriptAction();
+    auto runs = [&]() {
+        QString out;
+        QString last = QStringLiteral("?");
+        for (auto it = ed->document()->begin().begin(); !it.atEnd(); ++it) {
+            const QString st = Scripts::stackOf(it.fragment().charFormat());
+            if (st != last) {
+                if (last != QLatin1String("?")) {
+                    out += QStringLiteral("[%1]").arg(last);
+                }
+                last = st;
+            }
+            out += it.fragment().text();
+        }
+        return out + QStringLiteral("[%1]").arg(last);
+    };
+    ed->setFocus();
+    { QTextCursor c(ed->document()); c.select(QTextCursor::Document); c.removeSelectedText(); }
+    QTextCharFormat plain;
+    ed->setCurrentCharFormat(plain);
+
+    // Typing the exponent with the keys.
+    QTest::keyClicks(ed, QStringLiteral("e"));
+    QTest::keyClick(ed, Qt::Key_Period, Qt::ControlModifier);
+    check(sup->isChecked() && !sub->isChecked(), "NS Ctrl+. : superscript");
+    QTest::keyClicks(ed, QStringLiteral("v"));
+    QTest::keyClick(ed, Qt::Key_Comma, Qt::ControlModifier);
+    check(sub->isChecked() && !sup->isChecked(), "NS Ctrl+, on superscript text: a subscript inside it (Subscript is checked)");
+    check(w.statusBar()->currentMessage() == QLatin1String("Subscript in superscript"), "NS status bar says what it is",
+          w.statusBar()->currentMessage());
+    QTest::keyClicks(ed, QStringLiteral("D"));
+    QTest::keyClick(ed, Qt::Key_Comma, Qt::ControlModifier);
+    check(sup->isChecked() && !sub->isChecked(), "NS Ctrl+, again takes the subscript level off: back in the superscript");
+    QTest::keyClicks(ed, QStringLiteral("/hV"));
+    QTest::keyClick(ed, Qt::Key_Comma, Qt::ControlModifier);
+    QTest::keyClicks(ed, QStringLiteral("T"));
+    QTest::keyClick(ed, Qt::Key_Comma, Qt::ControlModifier);
+    QTest::keyClick(ed, Qt::Key_Period, Qt::ControlModifier);
+    check(!sup->isChecked() && !sub->isChecked(), "NS Ctrl+. takes the superscript off: normal text");
+    QTest::keyClicks(ed, QStringLiteral(" - 1)"));
+    check(ed->toPlainText() == QLatin1String("evD/hVT - 1)"), "NS typed text", ed->toPlainText());
+    check(runs() == QStringLiteral("e[]v[^]D[^_]/hV[^]T[^_] - 1)[]"), "NS the exponent has a subscript inside it twice", runs());
+
+    // Three levels at most.
+    QTest::keyClick(ed, Qt::Key_Period, Qt::ControlModifier);
+    QTest::keyClick(ed, Qt::Key_Comma, Qt::ControlModifier);
+    QTest::keyClick(ed, Qt::Key_Period, Qt::ControlModifier);
+    QTest::keyClicks(ed, QStringLiteral("a"));
+    QTest::keyClick(ed, Qt::Key_Comma, Qt::ControlModifier); // ^_^ + Ctrl+, : the fourth level is refused
+    QTest::keyClicks(ed, QStringLiteral("b"));
+    check(runs().endsWith(QStringLiteral("a[^_^]b[^_^]")), "NS at most three levels (the key does nothing at the limit)", runs());
+    QTest::keyClick(ed, Qt::Key_Period, Qt::ControlModifier); // pops the third level
+    QTest::keyClicks(ed, QStringLiteral("c"));
+    check(runs().endsWith(QStringLiteral("c[^_]")), "NS the same key pops the innermost level", runs());
+    { QTextCursor c(ed->document()); c.select(QTextCursor::Document); c.removeSelectedText(); }
+    ed->setCurrentCharFormat(plain);
+
+    // A selection: the run at the cursor decides.
+    QTest::keyClicks(ed, QStringLiteral("ab cd"));
+    auto select = [&](int from, int to) {
+        QTextCursor c(ed->document());
+        c.setPosition(from);
+        c.setPosition(to, QTextCursor::KeepAnchor);
+        ed->setTextCursor(c);
+    };
+    select(0, 2);
+    sup->trigger();
+    check(runs() == QStringLiteral("ab[^] cd[]"), "NS a selection of normal text gets the one level", runs());
+    select(1, 2);
+    sub->trigger();
+    check(runs() == QStringLiteral("a[^]b[^_] cd[]"), "NS a selection inside a superscript gets a nested level", runs());
+    select(0, 2);
+    sub->trigger(); // starts in "a" (a superscript): nests; b already ends in a subscript
+    check(runs() == QStringLiteral("ab[^_] cd[]"), "NS a mixed selection: every run ends in the level", runs());
+    sub->trigger(); // starts in a "^_" run: takes the subscript level off every run
+    check(runs() == QStringLiteral("ab[^] cd[]"), "NS ... and the same key takes it off every run", runs());
+    check(w.superscriptAction()->isChecked() && !w.subscriptAction()->isChecked(), "NS the buttons follow the selection");
+    select(0, 2);
+    sup->trigger();
+    check(runs() == QStringLiteral("ab[] cd[]"), "NS the superscript key on a superscript selection: normal (as before)", runs());
+    // A selection across a bold run keeps its bold.
+    select(3, 5);
+    QTextCharFormat bold;
+    bold.setFontWeight(QFont::Bold);
+    { QTextCursor c = ed->textCursor(); c.mergeCharFormat(bold); }
+    sup->trigger();
+    sub->trigger();
+    {
+        QTextCursor c(ed->document());
+        c.setPosition(4);
+        check(Scripts::stackOf(c.charFormat()) == QLatin1String("^_") && c.charFormat().fontWeight() >= QFont::DemiBold,
+              "NS nesting keeps the run's bold");
+    }
+
+    // Undo and redo: one step per key press over a selection, and while typing.
+    select(0, 2);
+    sup->trigger();
+    const QString withSup = runs();
+    sub->trigger();
+    const QString nested = runs();
+    check(nested != withSup && nested.startsWith(QStringLiteral("ab[^_]")), "NS selection nested", nested);
+    ed->undo();
+    check(runs() == withSup, "NS undo takes the nested level off in one step", runs());
+    ed->redo();
+    check(runs() == nested, "NS redo puts it back", runs());
+    ed->undo();
+    ed->undo();
+    check(runs().startsWith(QStringLiteral("ab[] cd")), "NS undo again: back to normal text", runs());
+    ed->redo();
+    ed->redo();
+    check(runs() == nested, "NS redo twice: nested again", runs());
+
+    // The toggles follow the caret.
+    {
+        QTextCursor c(ed->document());
+        c.setPosition(2);
+        ed->setTextCursor(c);
+        QApplication::processEvents();
+        check(sub->isChecked() && !sup->isChecked(), "NS caret after a subscript-in-superscript checks Subscript");
+        c.setPosition(5);
+        ed->setTextCursor(c);
+        QApplication::processEvents();
+        check(!sub->isChecked() && !sup->isChecked(), "NS caret in normal text: neither");
+    }
+
+    // Save and reopen.
+    {
+        QTextCursor c(ed->document());
+        c.select(QTextCursor::Document);
+        c.removeSelectedText();
+        ed->setCurrentCharFormat(plain);
+    }
+    QTest::keyClicks(ed, QStringLiteral("e"));
+    QTest::keyClick(ed, Qt::Key_Period, Qt::ControlModifier);
+    QTest::keyClicks(ed, QStringLiteral("v"));
+    QTest::keyClick(ed, Qt::Key_Comma, Qt::ControlModifier);
+    QTest::keyClicks(ed, QStringLiteral("D"));
+    const QString odt = root + QStringLiteral("/nested-window.odt");
+    check(w.saveToPathForTest(odt), "NS save odt");
+    check(w.exportPdfTo(root + QStringLiteral("/nested-window.pdf")), "NS PDF export with nested scripts");
+    {
+        MainWindow w2;
+        check(w2.openPathForTest(odt), "NS reopen odt");
+        QTextEdit *e2 = editorOf(w2);
+        QTextCursor c2(e2->document());
+        c2.setPosition(3);
+        check(Scripts::stackOf(c2.charFormat()) == QLatin1String("^_"), "NS the nested level survives reopen");
+        c2.setPosition(2);
+        check(Scripts::stackOf(c2.charFormat()) == QLatin1String("^"), "NS ... and the superscript beside it");
+        e2->document()->setModified(false);
+    }
+    ed->document()->setModified(false);
+}
 
 // 1.27.0: Code Block (Ctrl+Alt+C) and inline Code (Ctrl+Shift+C): actions,
 // toggling, the face, shading that follows the theme, smart quotes off in code,
@@ -5925,6 +6093,7 @@ int main(int argc, char **argv)
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_SYMBOLS")) { // quick local runs / screenshots
         testSymbols();
         testSubSuperscript(dataDir.path());
+        testNestedScripts(dataDir.path());
         testCodeBlock(dataDir.path());
         testMathReplace();
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
@@ -6005,6 +6174,7 @@ int main(int argc, char **argv)
     testPageMargins(dataDir.path());
     testSymbols();
     testSubSuperscript(dataDir.path());
+    testNestedScripts(dataDir.path());
     testCodeBlock(dataDir.path());
     testViewZoom(dataDir.path());
     testMathReplace();

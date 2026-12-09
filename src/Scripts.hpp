@@ -25,10 +25,12 @@
 // way: a position at a size well below 58% is matched to the nearest stack;
 // "super", "sub" and sizes from about 46% up stay one level, as before.
 
+#include <QByteArray>
 #include <QFont>
 #include <QString>
 #include <QTextCharFormat>
 
+class QMimeData;
 class QTextDocument;
 
 namespace Scripts {
@@ -99,5 +101,14 @@ bool anyNested(const QTextDocument *doc);
 // which adoptHtmlMarkers() turns into the stack after setHtml().
 QString htmlMarkerName(const QString &stack);
 void adoptHtmlMarkers(QTextDocument *doc);
+
+// Copy and paste inside zwriter: the clipboard's HTML knows one level, so a
+// selection's nested runs ride along in this extra format (the plain text of
+// the selection, and each nested run's offset, length and stack). Pasting
+// applies them only when the text that arrived is exactly the text that left.
+extern const char *const kMimeType; // "application/x-zwriter-scripts"
+// The payload for doc positions [from, to); empty when the selection has no nested run.
+QByteArray mimePayload(const QTextDocument *doc, int from, int to);
+void applyFromMime(const QMimeData *mime, QTextDocument *doc, int from, int to);
 
 } // namespace Scripts

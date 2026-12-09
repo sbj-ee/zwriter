@@ -1,6 +1,10 @@
 #include "Scripts.hpp"
 
 #include <QFontMetricsF>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMimeData>
 #include <QList>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -227,12 +231,10 @@ QTextCharFormat displayFormat(const QTextCharFormat &cf, const QFont &docFont)
             // (as Qt raises the first level), down by a little over a fifth.
             y += up ? h * parent / 3.0 : -h * parent * 0.22;
         }
-        // Stay in the line box of the base font: nothing above its ascent,
-        // nothing below its descent (2% to spare for hinting).
-        const double top = a * (1.0 - z) * 0.98;
-        const double bottom = -d * (1.0 - z) * 0.98;
-        y = qBound(bottom, y, top);
     }
+    // Stay in the line box of the base font: nothing above its ascent,
+    // nothing below its descent (2% to spare for hinting).
+    y = qBound(-d * (1.0 - z) * 0.98, y, a * (1.0 - z) * 0.98);
     QTextCharFormat out;
     out.setVerticalAlignment(QTextCharFormat::AlignNormal);
     out.setFontPointSize(pt * z);
@@ -353,6 +355,95 @@ void adoptHtmlMarkers(QTextDocument *doc)
         c.setPosition(r.pos);
         c.setPosition(r.pos + r.len, QTextCursor::KeepAnchor);
         c.setCharFormat(r.fmt);
+    }
+    c.endEditBlock();
+}
+
+// ---------------------------------------------------------------- clipboard
+
+const char *const kMimeType = "application/x-zwriter-scripts";
+
+namespace {
+QString textOf(const QTextDocument *doc, int from, int to)
+{
+    QTextCursor c(const_cast<QTextDocument *>(doc));
+    c.setPosition(from);
+    c.setPosition(to, QTextCursor::KeepAnchor);
+    return c.selectedText();
+}
+} // namespace
+
+QByteArray mimePayload(const QTextDocument *doc, int from, int to)
+{
+    if (!doc || to <= from) {
+        return QByteArray();
+    }
+    QJsonArray runs;
+    for (QTextBlock b = doc->findBlock(from); b.isValid() && b.position() < to; b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            const int s = qMax(from, frag.position());
+            const int e = qMin(to, frag.position() + frag.length());
+            if (!frag.isValid() || e <= s) {
+                continue;
+            }
+            const QString stack = stackOf(frag.charFormat());
+            if (stack.size() >= 2) {
+                runs.append(QJsonObject{{QStringLiteral("at"), s - from}, {QStringLiteral("len"), e - s},
+                                        {QStringLiteral("stack"), stack}});
+            }
+        }
+    }
+    if (runs.isEmpty()) {
+        return QByteArray();
+    }
+    const QJsonObject o{{QStringLiteral("text"), textOf(doc, from, to)}, {QStringLiteral("runs"), runs}};
+    return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+
+void applyFromMime(const QMimeData *mime, QTextDocument *doc, int from, int to)
+{
+    if (!mime || !doc || to <= from || !mime->hasFormat(QString::fromLatin1(kMimeType))) {
+        return;
+    }
+    const QJsonObject o = QJsonDocument::fromJson(mime->data(QString::fromLatin1(kMimeType))).object();
+    if (o.value(QStringLiteral("text")).toString() != textOf(doc, from, to)) {
+        return; // what arrived is not what left (another editor, a reformat)
+    }
+    QTextCursor c(doc);
+    c.beginEditBlock();
+    const QJsonArray runs = o.value(QStringLiteral("runs")).toArray();
+    for (const QJsonValue &v : runs) {
+        const QJsonObject r = v.toObject();
+        const QString stack = r.value(QStringLiteral("stack")).toString();
+        const int at = from + r.value(QStringLiteral("at")).toInt();
+        const int len = r.value(QStringLiteral("len")).toInt();
+        if (!isValidStack(stack) || stack.size() < 2 || len <= 0 || at < from || at + len > to) {
+            continue;
+        }
+        // Run by run, so each keeps its own other formatting.
+        struct Seg {
+            int s, e;
+            QTextCharFormat f;
+        };
+        QList<Seg> segs;
+        for (QTextBlock b = doc->findBlock(at); b.isValid() && b.position() < at + len; b = b.next()) {
+            for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const QTextFragment frag = it.fragment();
+                const int s = qMax(at, frag.position());
+                const int e = qMin(at + len, frag.position() + frag.length());
+                if (frag.isValid() && e > s) {
+                    QTextCharFormat f = frag.charFormat();
+                    setStack(&f, stack);
+                    segs.append({s, e, f});
+                }
+            }
+        }
+        for (const Seg &g : std::as_const(segs)) {
+            c.setPosition(g.s);
+            c.setPosition(g.e, QTextCursor::KeepAnchor);
+            c.setCharFormat(g.f);
+        }
     }
     c.endEditBlock();
 }

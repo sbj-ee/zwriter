@@ -135,6 +135,7 @@ protected:
     // Rich paste keeps structure and emphasis but drops hard-coded text and
     // background colours, which would clash with the theme (text follows it).
     void insertFromMimeData(const QMimeData *source) override;
+    QMimeData *createMimeDataFromSelection() const override; // + nested scripts (1.31.0)
     void resizeEvent(QResizeEvent *event) override;
     void scrollContentsBy(int dx, int dy) override;
     void changeEvent(QEvent *event) override;
@@ -151,6 +152,7 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
 
 private:
+    void insertMimeContents(const QMimeData *source); // insertFromMimeData() without the nested scripts
     std::function<QString(const QString &word)> m_spellTooltipProvider;
     bool m_spellTooltipShown = false;   // the tooltip on screen is a spell tooltip we showed
     bool m_commentTooltipShown = false; // the tooltip on screen is a comment tooltip we showed
