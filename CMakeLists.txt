@@ -17,7 +17,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.30.0 LANGUAGES CXX)
+project(zwriter VERSION 1.31.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -132,6 +132,7 @@ add_executable(zwriter
   src/Annotations.cpp
   src/Images.cpp
   src/ParagraphStyles.cpp
+  src/Scripts.cpp
   src/StyleFonts.cpp
   src/StylesDialog.cpp
   src/StylesDialog.hpp
@@ -356,6 +357,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Images.hpp
     src/DocumentIo.hpp
@@ -375,6 +377,7 @@ if(ZWRITER_BUILD_TESTS)
     src/DocumentIo.hpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Images.hpp
     src/Alignment.cpp
@@ -391,6 +394,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/ParagraphDialog.cpp
     src/Alignment.cpp
@@ -406,6 +410,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
   )
@@ -423,6 +428,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
   )
@@ -441,6 +447,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/PrintLayout.cpp
@@ -462,6 +469,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/PrintLayout.cpp
@@ -481,6 +489,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/PrintLayout.cpp
@@ -490,6 +499,35 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME script COMMAND script_test)
   set_tests_properties(script PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # Nested subscripts / superscripts (1.31.0): the model, ODT / RTF / EPUB / PDF,
+  # the LibreOffice fixture, rendering at several zooms, copy and paste.
+  add_executable(nested_scripts_test
+    tests/nested_scripts_test.cpp
+    src/Annotations.cpp
+    src/BookExport.cpp
+    src/BookManifest.cpp
+    src/Captions.cpp
+    src/DocumentIo.cpp
+    src/DocumentMeta.cpp
+    src/Images.cpp
+    src/MarkdownSyntax.cpp
+    src/PageWidgets.cpp
+    src/ParagraphStyles.cpp
+    src/PrintLayout.cpp
+    src/Scripts.cpp
+    src/SpellTooltip.cpp
+    src/StyleFonts.cpp
+    src/TableColumns.cpp
+    src/Theme.cpp
+    src/WritingHighlighter.cpp
+    src/Alignment.cpp
+  )
+  target_include_directories(nested_scripts_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests ${ZWRITER_GENERATED_DIR})
+  target_compile_definitions(nested_scripts_test PRIVATE ZW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(nested_scripts_test PRIVATE Qt6::Widgets Qt6::PrintSupport)
+  add_test(NAME nested_scripts COMMAND nested_scripts_test)
+  set_tests_properties(nested_scripts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_STYLE_OVERRIDE=Fusion" TIMEOUT 600)
+
   add_executable(captions_test
     tests/captions_test.cpp
     src/Captions.cpp
@@ -497,6 +535,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
   )
@@ -512,6 +551,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Images.hpp
     src/DocumentIo.hpp
@@ -534,6 +574,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/DocumentMeta.cpp
@@ -552,6 +593,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/DocumentMeta.cpp
@@ -570,6 +612,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/DocumentMeta.cpp
@@ -590,6 +633,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/PrintLayout.cpp
@@ -611,6 +655,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/PrintLayout.cpp
@@ -635,6 +680,7 @@ if(ZWRITER_BUILD_TESTS)
     src/DocumentIo.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/PrintLayout.cpp
@@ -660,6 +706,7 @@ if(ZWRITER_BUILD_TESTS)
     src/DocumentMeta.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/PrintLayout.cpp
@@ -687,6 +734,7 @@ if(ZWRITER_BUILD_TESTS)
     src/DocumentIo.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/PrintLayout.cpp
@@ -705,6 +753,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/DocumentMeta.cpp
@@ -733,6 +782,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Images.hpp
     src/DocumentIo.hpp
@@ -752,6 +802,7 @@ if(ZWRITER_BUILD_TESTS)
     src/Annotations.cpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Images.hpp
     src/DocumentIo.hpp
@@ -900,6 +951,7 @@ if(TARGET Qt6::Widgets)
     src/DocumentIo.hpp
     src/Images.cpp
     src/ParagraphStyles.cpp
+    src/Scripts.cpp
     src/StyleFonts.cpp
     src/Images.hpp
     src/Alignment.cpp

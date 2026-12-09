@@ -12,7 +12,8 @@
 // underlines and Markdown inline styling live in the same class:
 //   - ODT / TXT / RTF documents: spell check (not inside a Code Block or a code
 //     span, 1.27.0) and the faint shading of inline code spans, which follows
-//     the theme and is never saved.
+//     the theme and is never saved. Nested sub/superscripts (1.31.0) are
+//     drawn smaller and shifted here too (Scripts::displayFormat).
 //   - Markdown mode: headings, **strong**, *emphasis*, `code`, fenced code,
 //     links, lists and blockquotes are styled in place while the markup stays
 //     in the text, drawn in the theme's quieter "markup" colour. Misspellings
@@ -46,6 +47,7 @@ private:
     bool m_rehighlighting = false;
     void highlightMarkdown(const QString &text, QList<quint16> *flags);
     void highlightSpelling(const QString &text, const QList<quint16> *flags);
+    void highlightNestedScripts(const QString &text);
 
     MisspelledFn m_misspelled;
     bool m_markdown = false;

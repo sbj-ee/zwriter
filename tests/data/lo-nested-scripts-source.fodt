@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+ <office:font-face-decls>
+  <style:font-face style:name="Courier New" svg:font-family="'Courier New'" style:font-family-generic="modern" style:font-pitch="fixed" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"/>
+ </office:font-face-decls>
+ <office:styles>
+  <style:default-style style:family="paragraph">
+   <style:text-properties style:font-name="Courier New" fo:font-size="12pt"/>
+  </style:default-style>
+  <style:style style:name="Standard" style:family="paragraph" style:class="text"/>
+ </office:styles>
+ <office:automatic-styles>
+  <style:style style:name="Sub1" style:family="text"><style:text-properties style:text-position="-33% 58%"/></style:style>
+  <style:style style:name="Sup1" style:family="text"><style:text-properties style:text-position="33% 58%"/></style:style>
+  <style:style style:name="SupSub" style:family="text"><style:text-properties style:text-position="14% 34%"/></style:style>
+  <style:style style:name="SubSup" style:family="text"><style:text-properties style:text-position="-14% 34%"/></style:style>
+  <style:style style:name="SupSup" style:family="text"><style:text-properties style:text-position="52% 34%"/></style:style>
+  <style:style style:name="SupAuto" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>
+  <style:style style:name="SubAuto" style:family="text"><style:text-properties style:text-position="sub 58%"/></style:style>
+  <style:style style:name="SupKw" style:family="text"><style:text-properties style:text-position="super"/></style:style>
+ </office:automatic-styles>
+ <office:body>
+  <office:text>
+   <text:p text:style-name="Standard">i<text:span text:style-name="Sub1">D</text:span> = I<text:span text:style-name="Sub1">0</text:span>(e<text:span text:style-name="Sup1">v</text:span><text:span text:style-name="SupSub">D</text:span><text:span text:style-name="Sup1">/ηV</text:span><text:span text:style-name="SupSub">T</text:span> − 1)</text:p>
+   <text:p text:style-name="Standard">x<text:span text:style-name="Sub1">n</text:span><text:span text:style-name="SubSup">2</text:span> and e<text:span text:style-name="Sup1">x</text:span><text:span text:style-name="SupSup">2</text:span></text:p>
+   <text:p text:style-name="Standard">Single level: H<text:span text:style-name="SubAuto">2</text:span>O, x<text:span text:style-name="SupAuto">2</text:span>, m<text:span text:style-name="SupKw">3</text:span>.</text:p>
+  </office:text>
+ </office:body>
+</office:document>

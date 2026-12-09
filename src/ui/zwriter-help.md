@@ -155,7 +155,7 @@ These formatting shortcuts apply in rich-text documents (the Format menu is hidd
 | Command | Shortcut |
 | --- | --- |
 | Bold / Italic / Underline | Ctrl+B / Ctrl+I / Ctrl+U |
-| Subscript / Superscript | Ctrl+, / Ctrl+. |
+| Subscript / Superscript (the opposite key nests) | Ctrl+, / Ctrl+. |
 | Body Text, Heading 1–3 | Ctrl+Alt+0 … Ctrl+Alt+3 |
 | Code Block (paragraph) / Code (inline) | Ctrl+Alt+C / Ctrl+Shift+C |
 | Increase / Decrease Indent | Ctrl+M / Ctrl+Shift+M |
@@ -166,6 +166,8 @@ These formatting shortcuts apply in rich-text documents (the Format menu is hidd
 | Insert Page Break | Ctrl+Enter |
 | Insert → Symbol… | Ctrl+Shift+Y |
 | Insert → Comment | Ctrl+Alt+M (macOS: Cmd+Option+A) |
+
+**Nested subscripts and superscripts.** To write an exponent that has a subscript in it, such as the diode equation i_D = I_0(e^(v_D/ηV_T) − 1), turn on the superscript (Ctrl+.), type or select the exponent, then press Ctrl+, on the part that should drop down: Ctrl+, on superscript text adds a subscript level inside it instead of replacing the superscript. Ctrl+. on subscript text nests a superscript the same way. Press the same key again to take that level off (Ctrl+, on a subscript inside a superscript goes back to the plain superscript). Up to three levels. Each level is drawn smaller and shifted, and the status bar names what you are in, for example "Subscript in superscript". With a selection, the first selected character decides: on plain text the key applies one level to the whole selection, on text that already has a script it nests (or, if that character already ends in the key's level, takes that level off every run). Files saved by earlier versions open unchanged. LibreOffice writes one level per character, so in a LibreOffice file a nested position such as "14% 34%" is read as a nested level, and an inner span replaces the outer one.
 
 ### View and Help
 
