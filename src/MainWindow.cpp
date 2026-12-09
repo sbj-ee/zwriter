@@ -20,6 +20,7 @@
 #include "HeaderFooterDialog.hpp"
 #include "SpellChecker.hpp"
 #include "WritingHighlighter.hpp"
+#include "Scripts.hpp"
 #include "InsertTableDialog.hpp"
 #include "LibrarySidebar.hpp"
 #include "BookSidebar.hpp"
@@ -1034,12 +1035,11 @@ void MainWindow::createFormatActions()
     m_superscriptAction = make(QStringLiteral("Su&perscript"), QKeySequence(Qt::CTRL | Qt::Key_Period),
                                QStringLiteral("Superscript, e.g. x² (Ctrl+.)"), true);
     m_superscriptAction->setObjectName(QStringLiteral("formatSuperscript"));
-    connect(m_subscriptAction, &QAction::triggered, this, [this](bool on) {
-        setVerticalAlign(on ? QTextCharFormat::AlignSubScript : QTextCharFormat::AlignNormal);
-    });
-    connect(m_superscriptAction, &QAction::triggered, this, [this](bool on) {
-        setVerticalAlign(on ? QTextCharFormat::AlignSuperScript : QTextCharFormat::AlignNormal);
-    });
+    // 1.31.0: they nest. On text that already has the other script, the key
+    // adds a level (a subscript inside a superscript: the v_D in e^(v_D/ηV_T));
+    // the same key again takes that level off (Scripts::toggled).
+    connect(m_subscriptAction, &QAction::triggered, this, [this] { applyScriptKey(Scripts::kSub); });
+    connect(m_superscriptAction, &QAction::triggered, this, [this] { applyScriptKey(Scripts::kSuper); });
 
     // Code (1.27.0): inline Code (Ctrl+Shift+C) and the Code Block paragraph
     // style (Ctrl+Alt+C). Both toggle: choosing one again turns it off.
@@ -3247,18 +3247,81 @@ void MainWindow::toggleUnderline()
     m_editor->setFocus();
 }
 
-void MainWindow::setVerticalAlign(QTextCharFormat::VerticalAlignment align)
+void MainWindow::applyScriptKey(QChar key)
 {
-    QTextCharFormat fmt;
-    fmt.setVerticalAlignment(align);
-    m_editor->mergeCurrentCharFormat(fmt);
+    QTextCursor cursor = m_editor->textCursor();
+    const QString atCursor = Scripts::stackOf(m_editor->currentCharFormat());
+    const Scripts::Op op = Scripts::opFor(atCursor, key);
+    QString result = Scripts::applyOp(op, atCursor, key);
+    if (!cursor.hasSelection()) {
+        // What is typed next.
+        QTextCharFormat f = m_editor->currentCharFormat();
+        Scripts::setStack(&f, result);
+        m_editor->setCurrentCharFormat(f);
+    } else {
+        // Run by run, each keeping all its other formatting (comment anchors
+        // too); one undo step.
+        const int from = cursor.selectionStart();
+        const int to = cursor.selectionEnd();
+        struct Run {
+            int pos, len;
+            QTextCharFormat fmt;
+        };
+        QList<Run> runs;
+        QTextDocument *doc = m_editor->document();
+        for (QTextBlock b = doc->findBlock(from); b.isValid() && b.position() < to; b = b.next()) {
+            for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const QTextFragment frag = it.fragment();
+                const int s = qMax(from, frag.position());
+                const int e = qMin(to, frag.position() + frag.length());
+                if (!frag.isValid() || e <= s) {
+                    continue;
+                }
+                QTextCharFormat f = frag.charFormat();
+                const QString before = Scripts::stackOf(f);
+                const QString after = Scripts::applyOp(op, before, key);
+                if (after == before && f.hasProperty(QTextFormat::TextVerticalAlignment)) {
+                    continue;
+                }
+                Scripts::setStack(&f, after);
+                runs.append({s, e - s, f});
+            }
+        }
+        QTextCursor edit(doc);
+        edit.beginEditBlock();
+        for (const Run &r : std::as_const(runs)) {
+            edit.setPosition(r.pos);
+            edit.setPosition(r.pos + r.len, QTextCursor::KeepAnchor);
+            edit.setCharFormat(r.fmt);
+        }
+        edit.endEditBlock();
+        result = Scripts::stackOf(m_editor->currentCharFormat());
+    }
     {
         const QSignalBlocker a(m_subscriptAction);
         const QSignalBlocker b(m_superscriptAction);
-        m_subscriptAction->setChecked(align == QTextCharFormat::AlignSubScript);
-        m_superscriptAction->setChecked(align == QTextCharFormat::AlignSuperScript);
+        m_subscriptAction->setChecked(result.endsWith(Scripts::kSub));
+        m_superscriptAction->setChecked(result.endsWith(Scripts::kSuper));
+    }
+    if (op != Scripts::Op::Apply) {
+        statusBar()->showMessage(scriptStatusText(result), 3000);
     }
     m_editor->setFocus();
+}
+
+QString MainWindow::scriptStatusText(const QString &stack)
+{
+    // "Subscript in superscript", "Superscript in subscript in superscript", ...
+    if (stack.isEmpty()) {
+        return QStringLiteral("Normal text");
+    }
+    QStringList words;
+    for (int i = int(stack.size()) - 1; i >= 0; --i) {
+        words << (stack.at(i) == Scripts::kSuper ? QStringLiteral("superscript") : QStringLiteral("subscript"));
+    }
+    QString text = words.join(QStringLiteral(" in "));
+    text[0] = text.at(0).toUpper();
+    return text;
 }
 
 void MainWindow::editPastePlain()
@@ -3590,8 +3653,9 @@ void MainWindow::syncFormatActions()
     if (m_subscriptAction && m_superscriptAction) {
         const QSignalBlocker a(m_subscriptAction);
         const QSignalBlocker b(m_superscriptAction);
-        m_subscriptAction->setChecked(fmt.verticalAlignment() == QTextCharFormat::AlignSubScript);
-        m_superscriptAction->setChecked(fmt.verticalAlignment() == QTextCharFormat::AlignSuperScript);
+        const QString stack = Scripts::stackOf(fmt); // the innermost level is the one shown
+        m_subscriptAction->setChecked(stack.endsWith(Scripts::kSub));
+        m_superscriptAction->setChecked(stack.endsWith(Scripts::kSuper));
     }
 
     const bool inCodeBlock = ParagraphStyles::isCodeBlock(m_editor->textCursor().blockFormat());

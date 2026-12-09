@@ -1,6 +1,7 @@
 #include "WritingHighlighter.hpp"
 #include "MarkdownSyntax.hpp"
 #include "ParagraphStyles.hpp"
+#include "Scripts.hpp"
 
 #include <QColor>
 #include <QFont>
@@ -93,6 +94,7 @@ void WritingHighlighter::highlightBlock(const QString &text)
                 setFormat(start, len, fmt);
             }
         }
+        highlightNestedScripts(text);
         if (!codeBlock) {
             highlightSpelling(text, anySpan ? &flags : nullptr);
         }
@@ -190,5 +192,33 @@ void WritingHighlighter::highlightSpelling(const QString &text, const QList<quin
             }
         }
         i = j;
+    }
+}
+
+void WritingHighlighter::highlightNestedScripts(const QString &text)
+{
+    // A subscript in a superscript (1.31.0): drawn smaller and shifted here;
+    // the document keeps the characters' own size (see Scripts.hpp).
+    const QTextDocument *doc = document();
+    if (!doc) {
+        return;
+    }
+    const int base = currentBlock().position();
+    for (auto it = currentBlock().begin(); !it.atEnd(); ++it) {
+        const QTextFragment frag = it.fragment();
+        if (!frag.isValid() || !frag.charFormat().hasProperty(Scripts::StackProperty)) {
+            continue;
+        }
+        const QTextCharFormat overlay = Scripts::displayFormat(frag.charFormat(), doc->defaultFont());
+        if (overlay.properties().isEmpty()) {
+            continue;
+        }
+        const int start = frag.position() - base;
+        const int end = qMin(start + int(frag.length()), int(text.size()));
+        for (int k = qMax(0, start); k < end; ++k) {
+            QTextCharFormat fmt = format(k);
+            fmt.merge(overlay);
+            setFormat(k, 1, fmt);
+        }
     }
 }

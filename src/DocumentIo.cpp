@@ -2,6 +2,7 @@
 #include "Annotations.hpp"
 #include "Images.hpp"
 #include "ParagraphStyles.hpp"
+#include "Scripts.hpp"
 #include "StyleFonts.hpp"
 #include "Alignment.hpp"
 #include "OdfXml.hpp"
@@ -117,6 +118,7 @@ QString rtfToHtml(const QByteArray &rtf, QHash<QString, QByteArray> *pictures = 
         bool italic = false;
         bool underline = false;
         int vpos = 0; // 1 \super, -1 \sub (1.13.0)
+        QString script; // nested scripts, from zwriter's {\*\zwscript ^_ 24} (1.31.0)
         int halfPoints = 24;
         int uc = 1; // chars to skip after \uN
         char align = 'l'; // paragraph alignment: \ql \qc \qr \qj (reset by \pard)
@@ -138,10 +140,11 @@ QString rtfToHtml(const QByteArray &rtf, QHash<QString, QByteArray> *pictures = 
         bool underline = false;
         int halfPoints = 24;
         int vpos = 0;
+        QString script;
         bool operator==(const Inline &o) const
         {
             return bold == o.bold && italic == o.italic && underline == o.underline
-                && halfPoints == o.halfPoints && vpos == o.vpos;
+                && halfPoints == o.halfPoints && vpos == o.vpos && script == o.script;
         }
     };
     static const QSet<QByteArray> skipDestinations = {
@@ -167,7 +170,7 @@ QString rtfToHtml(const QByteArray &rtf, QHash<QString, QByteArray> *pictures = 
 
     auto closeSpan = [&]() {
         if (spanOpen) {
-            para += QStringLiteral("</span>");
+            para += emitted.script.size() >= 2 ? QStringLiteral("</a></span>") : QStringLiteral("</span>");
             spanOpen = false;
         }
     };
@@ -176,7 +179,10 @@ QString rtfToHtml(const QByteArray &rtf, QHash<QString, QByteArray> *pictures = 
         if (st.skip || text.isEmpty()) {
             return;
         }
-        const Inline want{st.bold, st.italic, st.underline, st.halfPoints, st.vpos};
+        Inline want{st.bold, st.italic, st.underline, st.halfPoints, st.vpos, st.script};
+        if (want.script.size() >= 2) {
+            want.vpos = want.script.at(0) == Scripts::kSuper ? 1 : -1;
+        }
         const bool plain = !want.bold && !want.italic && !want.underline && want.halfPoints < 26
             && want.vpos == 0;
         if (spanOpen && !(emitted == want)) {
@@ -202,6 +208,9 @@ QString rtfToHtml(const QByteArray &rtf, QHash<QString, QByteArray> *pictures = 
                 css += QStringLiteral("font-size:%1pt;").arg(want.halfPoints / 2.0);
             }
             para += QStringLiteral("<span style=\"%1\">").arg(css);
+            if (want.script.size() >= 2) {
+                para += QStringLiteral("<a name=\"%1\">").arg(Scripts::htmlMarkerName(want.script));
+            }
             spanOpen = true;
             emitted = want;
         }
@@ -430,6 +439,26 @@ QString rtfToHtml(const QByteArray &rtf, QHash<QString, QByteArray> *pictures = 
             st.skip = true;
             continue;
         }
+        if (word == "zwscript" && stack.size() >= 2) {
+            // {\*\zwscript ^_ 24}: zwriter's nested scripts (1.31.0) for the
+            // rest of the enclosing group, with the characters' own size in
+            // half points (\up / \dn and the smaller \fs are for other readers).
+            int close = int(rtf.indexOf('}', i));
+            if (close < 0) {
+                close = n;
+            }
+            const QStringList parts = QString::fromLatin1(rtf.mid(i, close - i)).simplified().split(QLatin1Char(' '));
+            State &outer = stack[stack.size() - 2];
+            if (Scripts::isValidStack(parts.value(0)) && parts.value(0).size() >= 2) {
+                outer.script = parts.value(0);
+                const int half = parts.value(1).toInt();
+                if (half > 0) {
+                    outer.halfPoints = half;
+                }
+            }
+            i = close;
+            continue;
+        }
         if (word == "u" && hasParam) {
             if (skipChars > 0) {
                 --skipChars;
@@ -493,15 +522,19 @@ QString rtfToHtml(const QByteArray &rtf, QHash<QString, QByteArray> *pictures = 
             st.underline = false;
         } else if (word == "super") {
             st.vpos = on ? 1 : 0;
+            st.script.clear();
         } else if (word == "sub") {
             st.vpos = on ? -1 : 0;
+            st.script.clear();
         } else if (word == "nosupersub") {
             st.vpos = 0;
+            st.script.clear();
         } else if (word == "fs" && hasParam && param > 0) {
             st.halfPoints = param;
         } else if (word == "plain") {
             st.bold = st.italic = st.underline = false;
             st.vpos = 0;
+            st.script.clear();
             st.halfPoints = 24;
         } else if (word == "uc" && hasParam) {
             st.uc = qMax(0, param);
@@ -717,7 +750,18 @@ QString documentToRtf(const QTextDocument *doc)
                 ctl += QStringLiteral("\\f%1").arg(fi);
             }
             const qreal pt = cf.fontPointSize() > 0 ? cf.fontPointSize() : basePt;
-            if (!qFuzzyCompare(pt, basePt)) {
+            // Nested scripts (1.31.0): \up / \dn and \fs with the combined
+            // position (as in ODT) for other readers, and the stack with the
+            // characters' own size for zwriter.
+            const QString scriptStack = Scripts::stackOf(cf);
+            QString scriptDest;
+            if (scriptStack.size() >= 2) {
+                const Scripts::Position p = Scripts::odfPosition(scriptStack);
+                const int shift = qRound(p.raise / 100.0 * pt * 2);
+                ctl += shift >= 0 ? QStringLiteral("\\up%1").arg(shift) : QStringLiteral("\\dn%1").arg(-shift);
+                ctl += QStringLiteral("\\fs%1").arg(qMax(1, qRound(pt * p.size / 100.0 * 2)));
+                scriptDest = QStringLiteral("{\\*\\zwscript %1 %2}").arg(scriptStack).arg(qRound(pt * 2));
+            } else if (!qFuzzyCompare(pt, basePt)) {
                 ctl += QStringLiteral("\\fs%1").arg(qRound(pt * 2));
             }
             if (cf.fontWeight() >= QFont::DemiBold) {
@@ -732,7 +776,9 @@ QString documentToRtf(const QTextDocument *doc)
             if (cf.fontStrikeOut()) {
                 ctl += QStringLiteral("\\strike");
             }
-            if (cf.verticalAlignment() == QTextCharFormat::AlignSuperScript) {
+            if (!scriptDest.isEmpty()) {
+                // the position is in \up / \dn
+            } else if (cf.verticalAlignment() == QTextCharFormat::AlignSuperScript) {
                 ctl += QStringLiteral("\\super");
             } else if (cf.verticalAlignment() == QTextCharFormat::AlignSubScript) {
                 ctl += QStringLiteral("\\sub");
@@ -742,7 +788,7 @@ QString documentToRtf(const QTextDocument *doc)
             if (ctl.isEmpty()) {
                 out += rtfEscaped(text);
             } else {
-                out += QStringLiteral("{%1 %2}").arg(ctl, rtfEscaped(text));
+                out += QStringLiteral("{%1 %2%3}").arg(ctl, scriptDest, rtfEscaped(text));
             }
         }
         return out;
@@ -992,6 +1038,8 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
         bool italic = false;
         bool underline = false;
         int textPosition = 0;   // style:text-position: 1 super, -1 sub (1.13.0)
+        bool hasTextPosition = false; // the style sets style:text-position (1.31.0)
+        QString scriptStack;          // its nested scripts, Scripts::stackFromOdf (1.31.0)
         QString align;          // HTML align value ("left" explicit), empty = inherit
         QString parent;         // style:parent-style-name
         bool breakBefore = false; // manual page break before the paragraph
@@ -1140,6 +1188,15 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                     } else if (!pos.isEmpty()) {
                         const double v = pos.section(QLatin1Char(' '), 0, 0).remove(QLatin1Char('%')).toDouble();
                         info.textPosition = v > 0 ? 1 : (v < 0 ? -1 : 0);
+                    }
+                    if (!pos.isEmpty()) {
+                        // 1.31.0: a small size is a script inside a script
+                        // ("14% 34%" is a subscript in a superscript).
+                        info.hasTextPosition = true;
+                        info.scriptStack = Scripts::stackFromOdf(pos);
+                        if (!info.scriptStack.isEmpty()) {
+                            info.textPosition = info.scriptStack.at(0) == Scripts::kSuper ? 1 : -1;
+                        }
                     }
                     styles.insert(currentStyle, info);
                 } else if (name == QLatin1String("paragraph-properties") && !currentStyle.isEmpty()) {
@@ -1413,9 +1470,14 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
     // Open text:span elements, innermost last: each entry is the markup that
     // closes it. A span inside a span ends only itself.
     QStringList spanClosers;
+    // The nested-script stack in effect inside each open span (1.31.0).
+    QStringList spanScripts;
     auto closeSpan = [&]() {
         if (!spanClosers.isEmpty()) {
             html += spanClosers.takeLast();
+        }
+        if (!spanScripts.isEmpty()) {
+            spanScripts.removeLast();
         }
     };
     auto closeInline = [&]() {
@@ -1739,6 +1801,18 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                     html += QStringLiteral("<span style=\"%1\">").arg(css);
                     closer.prepend(QStringLiteral("</span>"));
                 }
+                // Nested scripts (1.31.0): Qt's HTML reader knows one level,
+                // so the stack rides on an anchor name that
+                // Scripts::adoptHtmlMarkers() reads back. A span with its own
+                // position inside a nested one replaces it (as in LibreOffice).
+                const QString outerScript = spanScripts.isEmpty() ? QString() : spanScripts.last();
+                const QString ownScript = info.hasTextPosition ? info.scriptStack : outerScript;
+                if (info.hasTextPosition && ownScript != outerScript
+                    && (ownScript.size() >= 2 || outerScript.size() >= 2)) {
+                    html += QStringLiteral("<a name=\"%1\">").arg(Scripts::htmlMarkerName(ownScript).toHtmlEscaped());
+                    closer.prepend(QStringLiteral("</a>"));
+                }
+                spanScripts << ownScript;
                 const QString lower = style.toLower();
                 const bool bold = info.bold
                     || lower.contains(QLatin1String("bold"))
@@ -2331,6 +2405,7 @@ bool loadOdt(QTextDocument *doc, const QString &path, QString *error)
         }
     }
     markCodeSpans(doc);
+    Scripts::adoptHtmlMarkers(doc); // nested sub/superscripts (1.31.0)
     // The clean-up above is part of loading, not an edit: nothing to undo.
     doc->clearUndoRedoStacks();
     doc->setModified(false);
@@ -2878,8 +2953,46 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
     // comments are read from the original document (source), not the copy.
     const QTextDocument *annDoc = source ? source : doc;
     const bool anyAnn = Annotations::present(annDoc);
+    // Nested sub/superscripts (1.31.0): Qt writes the outer level ("super");
+    // the automatic text style gets the combined position ("14% 34%"). The
+    // stack is read from the original document at the same position, in case
+    // the copy lost the custom property.
+    QHash<QString, QString> scriptPositions;
+    if (Scripts::anyNested(annDoc)) {
+        auto formatAt = [](const QTextDocument *d, int pos) {
+            const QTextBlock b = d->findBlock(pos);
+            for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const QTextFragment f = it.fragment();
+                if (f.isValid() && pos >= f.position() && pos < f.position() + f.length()) {
+                    return f.charFormat();
+                }
+            }
+            return QTextCharFormat();
+        };
+        QSet<QString> conflicting;
+        for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+            for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const QTextFragment frag = it.fragment();
+                if (!frag.isValid()) {
+                    continue;
+                }
+                const QString name = QStringLiteral("c%1").arg(frag.charFormatIndex());
+                const QString stack = Scripts::stackOf(annDoc == doc ? frag.charFormat() : formatAt(annDoc, frag.position()));
+                const QString value = stack.size() >= 2 ? Scripts::odfTextPosition(stack) : QString();
+                const auto seen = scriptPositions.constFind(name);
+                if (seen != scriptPositions.cend() && *seen != value) {
+                    conflicting.insert(name); // one style for runs with different stacks: leave Qt's
+                }
+                scriptPositions.insert(name, value);
+            }
+        }
+        for (auto it = scriptPositions.begin(); it != scriptPositions.end();) {
+            it = it.value().isEmpty() || conflicting.contains(it.key()) ? scriptPositions.erase(it) : std::next(it);
+        }
+    }
     if (headingStyles.isEmpty() && tables.isEmpty() && textStyleFamilies.isEmpty() && !anyFloat
-        && namedStyles.isEmpty() && codeSpanStyles.isEmpty() && !anyLineHeight && !anyToc && !anyAnn) {
+        && namedStyles.isEmpty() && codeSpanStyles.isEmpty() && !anyLineHeight && !anyToc && !anyAnn
+        && scriptPositions.isEmpty()) {
         return true;
     }
     auto fail = [error](const QString &msg) {
@@ -2928,6 +3041,24 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
                     c.setAttribute(QStringLiteral("fo:font-family"), *fam);
                 }
                 break; // only the first child element
+            }
+        });
+    }
+    if (!scriptPositions.isEmpty()) {
+        OdfXml::forEachElement(root, [&](OdfXml::Node &n) {
+            if (!n.isElement(QStringLiteral("style:style"))
+                || n.attribute(QStringLiteral("style:family")) != QLatin1String("text")) {
+                return;
+            }
+            const auto pos = scriptPositions.constFind(n.attribute(QStringLiteral("style:name")));
+            if (pos == scriptPositions.cend()) {
+                return;
+            }
+            for (OdfXml::Node &c : n.children) {
+                if (c.isElement(QStringLiteral("style:text-properties"))) {
+                    c.setAttribute(QStringLiteral("style:text-position"), *pos);
+                    break;
+                }
             }
         });
     }
@@ -3430,6 +3561,7 @@ bool load(QTextDocument *doc, const QString &path, QString *error)
         doc->setHtml(html);
         restyleTables(doc->rootFrame());
         normaliseImportedBlocks(doc);
+        Scripts::adoptHtmlMarkers(doc); // nested sub/superscripts (1.31.0)
         doc->clearUndoRedoStacks();
         doc->setModified(false);
         return true;

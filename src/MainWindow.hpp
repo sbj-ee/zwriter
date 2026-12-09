@@ -234,7 +234,8 @@ private slots:
     void toggleBold();
     void toggleItalic();
     void toggleUnderline();
-    void setVerticalAlign(QTextCharFormat::VerticalAlignment align);
+    // Ctrl+, (Scripts::kSub) / Ctrl+. (Scripts::kSuper): apply, nest or take off a level (1.31.0).
+    void applyScriptKey(QChar key);
     void editPastePlain();
     void clearFormatting();
     void fileNew();
@@ -404,6 +405,8 @@ private:
     QString runOpenDocumentDialog();
     QString runExportPdfDialog();
     static QString suffixForFilter(const QString &filter);
+    // "Subscript in superscript" for the stack "^_" (status bar, 1.31.0).
+    static QString scriptStatusText(const QString &stack);
     static void syncSaveNameToFilter(QFileDialog &dlg, const QString &filter);
     void doPrint(QPrinter *printer);
     void paintPageOverlays(const QRect &clip);

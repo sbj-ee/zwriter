@@ -1,5 +1,6 @@
 #include "ZipPackage.hpp"
 #include "BookExport.hpp"
+#include "Scripts.hpp"
 #include "AnnotationMarks.hpp"
 
 #include "BookManifest.hpp"
@@ -605,12 +606,12 @@ QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QL
             open << QStringLiteral("<s>");
             close.prepend(QStringLiteral("</s>"));
         }
-        if (cf.verticalAlignment() == QTextCharFormat::AlignSuperScript) {
-            open << QStringLiteral("<sup>");
-            close.prepend(QStringLiteral("</sup>"));
-        } else if (cf.verticalAlignment() == QTextCharFormat::AlignSubScript) {
-            open << QStringLiteral("<sub>");
-            close.prepend(QStringLiteral("</sub>"));
+        // One element per level, outermost first: a subscript inside a
+        // superscript is <sup><sub>D</sub></sup> (1.31.0).
+        for (const QChar level : Scripts::stackOf(cf)) {
+            const bool up = level == Scripts::kSuper;
+            open << (up ? QStringLiteral("<sup>") : QStringLiteral("<sub>"));
+            close.prepend(up ? QStringLiteral("</sup>") : QStringLiteral("</sub>"));
         }
         out += open.join(QString()) + (code ? escCode(Annotations::textWithoutMarks(cf, f.text())) : esc(Annotations::textWithoutMarks(cf, f.text()))) + close.join(QString());
     }

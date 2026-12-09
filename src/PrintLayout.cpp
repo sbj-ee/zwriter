@@ -1,4 +1,5 @@
 #include "PrintLayout.hpp"
+#include "Scripts.hpp"
 #include "AnnotationMarks.hpp"
 
 #include "ParagraphStyles.hpp"
@@ -85,6 +86,7 @@ QTextDocument *copyForPrint(const QTextDocument &src)
     }
     Annotations::removeAllMarks(doc); // comment marks are not printed
     shadeCode(doc);
+    Scripts::bakeDisplay(doc); // nested sub/superscripts: no highlighter here
     return doc;
 }
 
