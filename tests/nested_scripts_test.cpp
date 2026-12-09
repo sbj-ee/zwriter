@@ -211,6 +211,22 @@ void modelTests()
               QStringLiteral("M reads \"%1\" as \"%2\"").arg(QString::fromLatin1(r.pos), QString::fromLatin1(r.stack)),
               stackFromOdf(QString::fromLatin1(r.pos)));
     }
+
+    {
+        // setStack drops characters that are not levels and caps the depth.
+        struct Row { const char *in, *out; };
+        const Row rows[] = {{"^x_", "^_"}, {"x", ""}, {"abc", ""}, {"_^q", "_^"}, {"^_^_^", "^_^"}, {"^^", "^^"}, {"", ""}};
+        for (const Row &r : rows) {
+            QTextCharFormat f;
+            setStack(&f, QString::fromLatin1(r.in));
+            const QString want = QString::fromLatin1(r.out);
+            check(stackOf(f) == want, QStringLiteral("M setStack(\"%1\") gives \"%2\"").arg(QString::fromLatin1(r.in), want), stackOf(f));
+            if (want.isEmpty()) {
+                check(f.verticalAlignment() == QTextCharFormat::AlignNormal && !f.hasProperty(StackProperty),
+                      "M ... an invalid stack is normal text and stores no property");
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------ D: display
@@ -357,10 +373,6 @@ void displayTests()
                     }
                     const Glyph g = render(s, pt, zoom, false, lh);
                     const Glyph ref = render(s, pt, zoom, true, lh);
-                    if (ref.bot < ref.top) {
-                        std::printf("      skipped %s %.0fpt zoom %.2f lh %d (no ink)\n", qPrintable(s), pt, zoom, lh);
-                        continue; // too small for this platform's antialiasing to leave ink: nothing to compare
-                    }
                     ++cases;
                     const bool whole = g.bot >= g.top && qAbs(g.height() - ref.height()) <= (pt > 20 ? 2 : 1)
                                        && qAbs(g.width() - ref.width()) <= (pt > 20 ? 2 : 1);
@@ -373,6 +385,8 @@ void displayTests()
             }
         }
     }
+    check(cases == 72, "D all 72 nested-script renders were measured (none skipped: 12/36 pt x 3 zooms x 2 line spacings x 6 stacks)",
+          QString::number(cases));
     check(fails == 0, QStringLiteral("D nested glyphs are never clipped (%1 renders: 12/36 pt, zoom 100/162/200 %, line spacing)").arg(cases));
     const Glyph z1 = render(QStringLiteral("^_"), 36, 1.0, false);
     const Glyph z2 = render(QStringLiteral("^_"), 36, 2.0, false);
@@ -709,8 +723,18 @@ void markerTests()
             hrefs += it.fragment().charFormat().anchorHref() + QLatin1Char('|');
             stacks += stackOf(it.fragment().charFormat()) + QLatin1Char('|');
         }
-        check(!hrefs.contains(QLatin1String("||")) || hrefs.contains(QLatin1String("https://example.com/z")),
-              "H a marker inside a hyperlink does not drop the href", hrefs + " / " + stacks);
+        // The fragment that carries the nested stack must still be the hyperlink.
+        QString nestedHref;
+        bool nestedFound = false;
+        for (auto it = d.begin().begin(); !it.atEnd(); ++it) {
+            if (stackOf(it.fragment().charFormat()) == QLatin1String("^_")) {
+                nestedFound = true;
+                nestedHref = it.fragment().charFormat().anchorHref();
+            }
+        }
+        check(nestedFound && nestedHref == QLatin1String("https://example.com/z"),
+              "H a marker inside a hyperlink: the nested fragment keeps the link's href",
+              QStringLiteral("found=%1 href=%2 | %3 / %4").arg(nestedFound).arg(nestedHref, hrefs, stacks));
     }
     {
         // A real hyperlink in a document with a nested run: ODT save and open (the hyperlink is as before).

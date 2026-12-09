@@ -66,7 +66,13 @@ void setStack(QTextCharFormat *cf, const QString &stack)
     if (!cf) {
         return;
     }
-    const QString s = isValidStack(stack) ? stack : stack.left(kMaxDepth);
+    // Drop characters that are not levels, then keep at most kMaxDepth.
+    QString s;
+    for (const QChar c : stack) {
+        if ((c == kSuper || c == kSub) && s.size() < kMaxDepth) {
+            s += c;
+        }
+    }
     if (s.isEmpty()) {
         cf->setVerticalAlignment(QTextCharFormat::AlignNormal);
     } else {

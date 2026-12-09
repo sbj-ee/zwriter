@@ -47,7 +47,8 @@ inline int depthOf(const QTextCharFormat &cf) { return int(stackOf(cf).size()); 
 bool isValidStack(const QString &stack);
 
 // Gives `cf` the stack (vertical alignment and StackProperty), leaving every
-// other property alone.
+// other property alone. Characters that are not levels ('^' or '_') are
+// dropped, and at most kMaxDepth levels are kept; no levels left = normal text.
 void setStack(QTextCharFormat *cf, const QString &stack);
 
 // The Ctrl+, (kSub) / Ctrl+. (kSuper) rule for one run:
