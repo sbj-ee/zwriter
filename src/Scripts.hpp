@@ -93,6 +93,10 @@ double displayScale(int depth); // size relative to the base font (2/3, 0.41, ..
 // and PDF copies): writes the display formats into `doc` itself.
 void bakeDisplay(QTextDocument *doc);
 
+// QTextDocument::clone() may drop custom character properties on some Qt
+// versions: puts the nested stacks of `source` back on `copy` (the same text).
+void restoreStacks(const QTextDocument *source, QTextDocument *copy);
+
 // True when `doc` has a run with 2+ levels.
 bool anyNested(const QTextDocument *doc);
 

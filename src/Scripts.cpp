@@ -279,6 +279,37 @@ void bakeDisplay(QTextDocument *doc)
     c.endEditBlock();
 }
 
+void restoreStacks(const QTextDocument *source, QTextDocument *copy)
+{
+    if (!source || !copy || !anyNested(source) || source->characterCount() != copy->characterCount()) {
+        return;
+    }
+    struct Seg {
+        int s, e;
+        QString stack;
+    };
+    QList<Seg> segs;
+    for (QTextBlock b = source->begin(); b.isValid(); b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            const QString stack = frag.isValid() ? stackOf(frag.charFormat()) : QString();
+            if (stack.size() >= 2) {
+                segs.append({frag.position(), frag.position() + frag.length(), stack});
+            }
+        }
+    }
+    QTextCursor c(copy);
+    c.beginEditBlock();
+    for (const Seg &g : std::as_const(segs)) {
+        c.setPosition(g.s);
+        c.setPosition(g.e, QTextCursor::KeepAnchor);
+        QTextCharFormat f;
+        f.setProperty(StackProperty, g.stack);
+        c.mergeCharFormat(f);
+    }
+    c.endEditBlock();
+}
+
 bool anyNested(const QTextDocument *doc)
 {
     if (!doc) {

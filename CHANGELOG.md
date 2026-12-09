@@ -3,6 +3,47 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.31.0] — 2026-12-09
+
+Nested subscripts and superscripts, for equations such as the diode equation
+i_D = I_0(e^(v_D/ηV_T) − 1).
+
+- **Changed behavior: the opposite script key now nests instead of replacing.** Before, Subscript
+  (`Ctrl+,`) on superscript text replaced the superscript (and the other way round), so a subscript
+  could not be put inside an exponent. Now on text that already has a script, the opposite key adds a
+  level: `Ctrl+,` on a superscript makes a subscript inside it, `Ctrl+.` on a subscript makes a
+  superscript inside it. Pressing the same key again takes that level off (a subscript inside a
+  superscript goes back to the plain superscript). Up to three levels. On normal text, and when the
+  key matches the text's only level, nothing changes from before. With a selection, its first
+  character decides: normal text gets the one level, text that has a script gets a nested one (or,
+  when that character already ends in the key's level, that level is taken off every run). The
+  toolbar buttons show the innermost level, and the status bar names it ("Subscript in
+  superscript"). To get the old replace behavior, take the script off first (press its key) and then
+  apply the other.
+- **Drawn smaller and stepped, never clipped.** The first level is the size and offset it always
+  was; each level inside it is about 62% of the one around it, with the offset built up level by
+  level and kept inside the line, so nothing is cut off at any zoom (checked at 100%, 162% and 200%,
+  at 12 and 36 pt, with default and 100% line spacing). The characters keep their own font size in
+  the document; the smaller size is only how they are drawn (in the editor, in PDF and print).
+- **ODT.** One level is written exactly as before (`style:text-position="super"` / `"sub"`), so existing
+  files load and save unchanged. A nested run is written as one flat span with a combined position,
+  the way LibreOffice itself stores it (LibreOffice has no nested positions; an inner span replaces
+  the outer one): each level is its default 33% raise or drop at 58% of the enclosing size, so a
+  subscript in a superscript is `14% 34%`, a superscript in a subscript `-14% 34%`. On load, a
+  position at a size well below 58% is read as the matching nested stack; `super`, `sub` and
+  everything from about 46% up stay one level as before. LibreOffice opens the files and shows the
+  same position. A LibreOffice-made fixture (`tests/data/lo-nested-scripts.odt`, from
+  `lo-nested-scripts-source.fodt`) is part of the tests.
+- **RTF.** A nested run is written with `\up` / `\dn` and a smaller `\fs` for other readers, plus an
+  ignorable `{\*\zwscript ^_ 24}` group that gives zwriter the exact levels and size back.
+- **Export.** EPUB nests the tags (`<sup><sub>D</sub></sup>`); whole-book and document PDF export draw
+  the stepped sizes. Markdown and plain text keep the characters only (as they did for one level).
+- **Copy and paste inside zwriter keeps the levels** (one undo step); pasting into another
+  program gives the outer level only, since the clipboard's HTML has one.
+- Known limits: nesting is up to three levels; other programs see a nested run as one script with a
+  smaller size and offset (RTF) or the combined position (ODT); macOS rendering follows Qt's
+  baseline offset and was not checked on a Mac here.
+
 ## [1.30.0] — 2026-12-07
 
 Open a book from any folder.

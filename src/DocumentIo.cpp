@@ -3605,6 +3605,7 @@ bool writeFormat(QTextDocument *doc, const QString &path, Format format, QString
         // out so the file records the face actually shown.
         std::unique_ptr<QTextDocument> copy(doc->clone());
         spellOutDefaultFamilies(copy.get(), doc->defaultFont());
+        Scripts::restoreStacks(doc, copy.get()); // clone() may drop custom properties
         // Qt's ODF package is built in memory, patched there, and written once.
         QByteArray odf;
         {

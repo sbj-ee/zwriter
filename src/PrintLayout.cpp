@@ -84,6 +84,7 @@ QTextDocument *copyForPrint(const QTextDocument &src)
     if (src.begin().isValid() && doc->begin().isValid()) {
         QTextCursor(doc->begin()).setBlockFormat(src.begin().blockFormat());
     }
+    Scripts::restoreStacks(&src, doc); // clone() may drop custom properties (before the marks go)
     Annotations::removeAllMarks(doc); // comment marks are not printed
     shadeCode(doc);
     Scripts::bakeDisplay(doc); // nested sub/superscripts: no highlighter here

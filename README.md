@@ -20,7 +20,7 @@ Public repository: https://github.com/sbj-ee/zwriter
 
 ## Status
 
-**1.30.0** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
+**1.31.0** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
 [Releases page](https://github.com/sbj-ee/zwriter/releases); changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install
@@ -116,7 +116,7 @@ never installed.
 - **Tables** (QTextTable): Format → Insert Table…; Tab between cells; add/remove row or column; ODT + PDF/print
 - **Header & Footer** (Format → Header & Footer…): left/center/right plain-text bands; `{page}` / `{pages}` tokens; visible in Full Page, print, and PDF; ODT meta.xml round-trip; **page numbers are opt-in and off by default** — Format → Page Numbers adds `{page}` to an empty footer band (centre first) and removes only what it added, so custom header/footer text survives an off/on cycle; drawn on every page
 - **Paragraph alignment** — Format → Align or the toolbar: Align Left (`Ctrl+L`), Center (`Ctrl+E`), Align Right (`Ctrl+R`), Justify (`Ctrl+J`); `Cmd` on macOS. Applies to the paragraph at the cursor or every paragraph a selection touches, as one undo step; choosing the alignment a paragraph already has changes nothing (no undo step, no unsaved-changes mark). Enter in an empty centered line keeps the centering. Saved to ODT (`fo:text-align`) and RTF (`\ql \qc \qr \qj`), and honoured in Full Page view, print, Print Preview and PDF; the last line of a justified paragraph stays ragged, as in other word processors
-- **Subscript / superscript** — Format → Subscript (`Ctrl+,`) / Superscript (`Ctrl+.`) or the x₂ / x² toolbar buttons (H₂O, x²); kept in `.odt` and `.rtf`, PDF, print and EPUB (`<sub>`/`<sup>`)
+- **Subscript / superscript** — Format → Subscript (`Ctrl+,`) / Superscript (`Ctrl+.`) or the x₂ / x² toolbar buttons (H₂O, x²); kept in `.odt` and `.rtf`, PDF, print and EPUB (`<sub>`/`<sup>`). **Nested (1.31.0):** the opposite key on text that already has a script adds a level (a subscript inside a superscript, as in the diode equation's exponent e^(v_D/ηV_T); a superscript inside a subscript), up to three levels; the same key again takes that level off. Each level is drawn smaller and shifted, never clipped, at any zoom. Saved in `.odt` as LibreOffice-style combined positions (`14% 34%`), in `.rtf` as `\up`/`\dn` plus a zwriter group, and in EPUB as nested `<sup><sub>`; copy and paste inside zwriter keeps the levels
 - **Math symbols** — a Math section in Insert → Symbol… (≥ ≤ ≠ ≈ ± × ÷ √ ∞ ∑ ∫ ∂ ∠ Δ → ⇒, and ≡ ≜ ≔ for "defined as"), `\geq`-style autocomplete, and typed `>=` `<=` `!=` `->` `=>` turning into ≥ ≤ ≠ → ⇒ (one Ctrl+Z undoes; not in code/monospace text; View → Math Auto-Replace)
 - **Greek letters and EE symbols** — Insert → Symbol… (`Ctrl+Shift+Y`) opens a grid of the Greek alphabet (lower and upper case) and Ω µ ° ± √ π ∞ ≈ ≠ ≤ ≥ × ÷ ∠ Δ ∑ ∫ ·, with a Recently used row; each button's tooltip names the symbol. Or type `\alpha`, `\Omega`, `\mu`, `\deg`, `\pm`, `\ne`, `\le`, `\approx` … then Space or Tab; Ctrl+Z brings the typed name back. View → Symbol Autocomplete turns that off (not applied in Markdown documents, where `\alpha` may be LaTeX math)
 - **Style fonts** (1.15.0; Format → Styles…) — a font family and point size for each paragraph style (Body Text, Heading 1–3, Title, Subtitle, Block Quote, Caption, Bibliography, Code Block) with a live preview, Reset to Defaults and *Save as default for new documents*. App defaults live in the settings; each document saves its own in the ODT (`zwriter:style-fonts` in `meta.xml`), and files without them open on the built-in fonts. Text in a style follows a change (one Undo step) unless you formatted it by hand. Used on screen, in Print/PDF and in EPUB CSS (EPUB does not embed fonts). See [docs/screenshots/1.15.0](docs/screenshots/1.15.0/)
@@ -252,7 +252,7 @@ Markdown and TXT are plain UTF-8 text; nothing else is written into a `.md` file
 a version header.
 
 ```cmake
-project(zwriter VERSION 1.30.0 LANGUAGES CXX)  # bump here only
+project(zwriter VERSION 1.31.0 LANGUAGES CXX)  # bump here only
 ```
 
 Semver `MAJOR.MINOR.PATCH`. GitHub Release tags: `vX.Y.Z`. Artifacts:
@@ -353,7 +353,7 @@ at build time.
 | `Ctrl+Shift+P` | Toggle Full Page view (default on) |
 | `Ctrl++` / `Ctrl+=` (also `Ctrl+Shift+=`, numpad `Ctrl++`, `Ctrl+Alt+=`) | View zoom in (every view; also `Ctrl`+scroll wheel and the status-bar %) |
 | `Ctrl+-` (also numpad) / `Ctrl+0` | View zoom out / actual size |
-| `Ctrl+,` / `Ctrl+.` | Subscript / superscript (moved off `Ctrl+=` / `Ctrl+Shift+=` in 1.14.1) |
+| `Ctrl+,` / `Ctrl+.` | Subscript / superscript; the opposite key on a script nests one inside it, the same key takes the level off (1.31.0) |
 | `PgUp` / `PgDn` | Move by one window in Full Page view (Shift extends selection) |
 | `Ctrl+Shift+E` | Export PDF… |
 | `Ctrl+P` | Print… |

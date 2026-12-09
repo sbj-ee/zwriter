@@ -3285,7 +3285,7 @@ void testNestedScripts(const QString &root)
     QTest::keyClicks(ed, QStringLiteral("a"));
     QTest::keyClick(ed, Qt::Key_Comma, Qt::ControlModifier); // ^_^ + Ctrl+, : the fourth level is refused
     QTest::keyClicks(ed, QStringLiteral("b"));
-    check(runs().endsWith(QStringLiteral("a[^_^]b[^_^]")), "NS at most three levels (the key does nothing at the limit)", runs());
+    check(runs().endsWith(QStringLiteral("ab[^_^]")), "NS at most three levels (the key does nothing at the limit)", runs());
     QTest::keyClick(ed, Qt::Key_Period, Qt::ControlModifier); // pops the third level
     QTest::keyClicks(ed, QStringLiteral("c"));
     check(runs().endsWith(QStringLiteral("c[^_]")), "NS the same key pops the innermost level", runs());
@@ -3314,7 +3314,7 @@ void testNestedScripts(const QString &root)
     check(w.superscriptAction()->isChecked() && !w.subscriptAction()->isChecked(), "NS the buttons follow the selection");
     select(0, 2);
     sup->trigger();
-    check(runs() == QStringLiteral("ab[] cd[]"), "NS the superscript key on a superscript selection: normal (as before)", runs());
+    check(runs() == QStringLiteral("ab cd[]"), "NS the superscript key on a superscript selection: normal (as before)", runs());
     // A selection across a bold run keeps its bold.
     select(3, 5);
     QTextCharFormat bold;
@@ -3342,7 +3342,7 @@ void testNestedScripts(const QString &root)
     check(runs() == nested, "NS redo puts it back", runs());
     ed->undo();
     ed->undo();
-    check(runs().startsWith(QStringLiteral("ab[] cd")), "NS undo again: back to normal text", runs());
+    check(runs().startsWith(QStringLiteral("ab []cd")), "NS undo again: back to normal text", runs());
     ed->redo();
     ed->redo();
     check(runs() == nested, "NS redo twice: nested again", runs());
@@ -3354,7 +3354,7 @@ void testNestedScripts(const QString &root)
         ed->setTextCursor(c);
         QApplication::processEvents();
         check(sub->isChecked() && !sup->isChecked(), "NS caret after a subscript-in-superscript checks Subscript");
-        c.setPosition(5);
+        c.setPosition(3);
         ed->setTextCursor(c);
         QApplication::processEvents();
         check(!sub->isChecked() && !sup->isChecked(), "NS caret in normal text: neither");

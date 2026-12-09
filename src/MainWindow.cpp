@@ -3250,7 +3250,14 @@ void MainWindow::toggleUnderline()
 void MainWindow::applyScriptKey(QChar key)
 {
     QTextCursor cursor = m_editor->textCursor();
-    const QString atCursor = Scripts::stackOf(m_editor->currentCharFormat());
+    // The run at the caret, or for a selection its first character: that
+    // decides whether the key applies, nests or takes a level off.
+    QString atCursor = Scripts::stackOf(m_editor->currentCharFormat());
+    if (cursor.hasSelection()) {
+        QTextCursor first(m_editor->document());
+        first.setPosition(cursor.selectionStart() + 1);
+        atCursor = Scripts::stackOf(first.charFormat());
+    }
     const Scripts::Op op = Scripts::opFor(atCursor, key);
     QString result = Scripts::applyOp(op, atCursor, key);
     if (!cursor.hasSelection()) {
