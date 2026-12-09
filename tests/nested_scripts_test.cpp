@@ -214,7 +214,8 @@ void modelTests()
 }
 
 // ------------------------------------------------------------ D: display
-double ink(const QImage &img, int x0, int x1, int *top, int *bot, int *left = nullptr, int *right = nullptr)
+double ink(const QImage &img, int x0, int x1, int *top, int *bot, int *left = nullptr, int *right = nullptr,
+           int threshold = 245)
 {
     *top = 1 << 30;
     *bot = -1;
@@ -222,7 +223,7 @@ double ink(const QImage &img, int x0, int x1, int *top, int *bot, int *left = nu
     int r = -1;
     for (int y = 0; y < img.height(); ++y) {
         for (int x = x0; x < x1 && x < img.width(); ++x) {
-            if (qGray(img.pixel(x, y)) < 200) {
+            if (qGray(img.pixel(x, y)) < threshold) {
                 *top = qMin(*top, y);
                 *bot = qMax(*bot, y);
                 l = qMin(l, x);
@@ -283,12 +284,12 @@ Glyph render(const QString &stack, qreal pointSize, qreal zoom, bool reference, 
     const QImage img = edit.viewport()->grab().toImage();
     // The first glyph is the first ink cluster: the second starts after a gap.
     int t, b, l, r;
-    ink(img, 0, img.width(), &t, &b, &l, &r);
+    ink(img, 0, img.width(), &t, &b, &l, &r, 160);
     int firstRight = l;
     for (int x = l; x < img.width(); ++x) {
         bool any = false;
         for (int y = 0; y < img.height() && !any; ++y) {
-            any = qGray(img.pixel(x, y)) < 200;
+            any = qGray(img.pixel(x, y)) < 160; // the full-size first glyph: its dark core, not the faint edge
         }
         if (!any) {
             break;
@@ -356,6 +357,10 @@ void displayTests()
                     }
                     const Glyph g = render(s, pt, zoom, false, lh);
                     const Glyph ref = render(s, pt, zoom, true, lh);
+                    if (ref.bot < ref.top) {
+                        std::printf("      skipped %s %.0fpt zoom %.2f lh %d (no ink)\n", qPrintable(s), pt, zoom, lh);
+                        continue; // too small for this platform's antialiasing to leave ink: nothing to compare
+                    }
                     ++cases;
                     const bool whole = g.bot >= g.top && qAbs(g.height() - ref.height()) <= (pt > 20 ? 2 : 1)
                                        && qAbs(g.width() - ref.width()) <= (pt > 20 ? 2 : 1);
