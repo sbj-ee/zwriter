@@ -579,6 +579,26 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
 
+    // List item spacing (1.31.1): after every edit, list items get their gap
+    // and blocks that left a list give it back. The spacing change is joined
+    // to the edit that caused it, so one Undo still undoes one edit.
+    // Markdown is plain text: no lists there.
+    connect(m_editor->document(), &QTextDocument::contentsChanged, this, [this]() {
+        QTextDocument *doc = m_editor->document();
+        if (m_syncingListSpacing || m_markdownMode || !doc->isUndoAvailable() || !doc->isModified()) {
+            // isUndoAvailable(): a fresh load has already been synced by
+            // DocumentIo::load(), and load clears the undo stack. An
+            // unmodified document has nothing new to space.
+        } else {
+            const QScopedValueRollback guard(m_syncingListSpacing, true);
+            // Part of the edit that caused it: one Undo undoes one edit.
+            QTextCursor join(doc);
+            join.joinPreviousEditBlock();
+            ParagraphStyles::syncListItemSpacing(doc);
+            join.endEditBlock();
+        }
+    });
+
     connect(m_findBar, &FindReplaceBar::findNext, this, &MainWindow::findNext);
     connect(m_findBar, &FindReplaceBar::findPrev, this, &MainWindow::findPrev);
     connect(m_findBar, &FindReplaceBar::replaceOne, this, &MainWindow::replaceOne);

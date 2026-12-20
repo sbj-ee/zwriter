@@ -3,6 +3,18 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.31.1] — 2026-12-20
+
+Spacing between list items.
+
+- **Bulleted and numbered lists:** each list item now has 6 pt of space below it, so consecutive
+  items (especially multi-line ones) no longer run together. The lines within an item keep their
+  line height. The spacing applies when a list is turned on, when Enter continues a list, when a
+  rich-text list is pasted, and when an older document is opened. Turning a list off (menu,
+  Backspace or Enter on an empty item) gives the paragraph its normal spacing back. It is saved in
+  `.odt` and `.rtf` and kept in PDF, print and EPUB. Spacing a paragraph or file sets itself is
+  left as it is.
+
 ## [1.31.0] — 2026-12-09
 
 Nested subscripts and superscripts, for equations such as the diode equation

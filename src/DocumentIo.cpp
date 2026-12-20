@@ -2406,6 +2406,7 @@ bool loadOdt(QTextDocument *doc, const QString &path, QString *error)
     }
     markCodeSpans(doc);
     Scripts::adoptHtmlMarkers(doc); // nested sub/superscripts (1.31.0)
+    ParagraphStyles::syncListItemSpacing(doc); // list item spacing (1.31.1)
     // The clean-up above is part of loading, not an edit: nothing to undo.
     doc->clearUndoRedoStacks();
     doc->setModified(false);
@@ -3562,6 +3563,7 @@ bool load(QTextDocument *doc, const QString &path, QString *error)
         restyleTables(doc->rootFrame());
         normaliseImportedBlocks(doc);
         Scripts::adoptHtmlMarkers(doc); // nested sub/superscripts (1.31.0)
+        ParagraphStyles::syncListItemSpacing(doc); // list item spacing (1.31.1)
         doc->clearUndoRedoStacks();
         doc->setModified(false);
         return true;

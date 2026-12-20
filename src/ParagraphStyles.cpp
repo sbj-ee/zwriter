@@ -4,6 +4,7 @@
 
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextList>
 #include <QTextDocument>
 
 namespace ParagraphStyles {
@@ -333,6 +334,45 @@ QString blockCss(const QTextBlockFormat &f)
         css += QStringLiteral("text-align:justify;");
     }
     return css;
+}
+
+bool syncListItemSpacing(QTextDocument *doc)
+{
+    if (!doc) {
+        return false;
+    }
+    const qreal gap = ptToPx(kListItemSpacingPt);
+    auto same = [](qreal a, qreal b) { return qAbs(a - b) < 0.01; };
+    bool changed = false;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        const QTextBlockFormat bf = b.blockFormat();
+        const bool marked = bf.property(ListSpacingProperty).toBool();
+        QTextBlockFormat nf;
+        if (b.textList()) {
+            if (same(bf.bottomMargin(), 0.0)) {
+                nf.setBottomMargin(gap);
+                nf.setProperty(ListSpacingProperty, true);
+            } else if (!marked && same(bf.bottomMargin(), gap)) {
+                // Already spaced: saved by 1.31.1, or a new item that copied a marked neighbour's format on Enter
+                // without its in-memory mark.
+                nf.setProperty(ListSpacingProperty, true);
+            } else {
+                continue;
+            }
+        } else if (marked) {
+            if (same(bf.bottomMargin(), gap)) {
+                // Back to the paragraph's own spacing below (a named style's, else none).
+                const Style *s = find(styleOf(bf));
+                nf.setBottomMargin(s ? s->bottom : 0.0);
+            }
+            nf.setProperty(ListSpacingProperty, false); // a merge cannot clear a property
+        } else {
+            continue;
+        }
+        QTextCursor(b).mergeBlockFormat(nf);
+        changed = true;
+    }
+    return changed;
 }
 
 } // namespace ParagraphStyles

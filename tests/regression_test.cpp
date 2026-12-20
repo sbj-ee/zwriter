@@ -245,18 +245,20 @@ void testOdtPackage(const QString &dir)
     check(content.contains(QLatin1String("style:rel-width=\"100%\"")) && !content.contains(QLatin1String("style:width=\"100pt\"")),
           "M1 ODT table width is 100 % (rel-width), not 100 pt");
 
-    // M7: reopen -> no paragraph/list spacing, the Heros text keeps its fallbacks.
+    // M7: reopen -> no paragraph spacing; list items get the 6 pt list item
+    // spacing (1.31.1). The Heros text keeps its fallbacks.
     QTextDocument back;
     check(DocumentIo::load(&back, path, &err), "ODT reopened", err);
     bool noSpacing = true;
     for (QTextBlock b = back.begin(); b.isValid(); b = b.next()) {
-        if (b.blockFormat().topMargin() > 0.01 || b.blockFormat().bottomMargin() > 0.01) {
+        const qreal wantBottom = b.textList() ? 6.0 * 96.0 / 72.0 : 0.0;
+        if (b.blockFormat().topMargin() > 0.01 || qAbs(b.blockFormat().bottomMargin() - wantBottom) > 0.01) {
             noSpacing = false;
             std::printf("      block '%s' margins %.1f/%.1f\n", qPrintable(b.text()),
                         b.blockFormat().topMargin(), b.blockFormat().bottomMargin());
         }
     }
-    check(noSpacing, "M7 reopened paragraphs and list items have no extra spacing");
+    check(noSpacing, "M7 reopened paragraphs have no extra spacing; list items have 6 pt below");
     const QTextCharFormat first = back.begin().begin().fragment().charFormat();
     const QStringList fams = first.fontFamilies().toStringList();
     check(fams == DocumentIo::defaultFontFamilies(), "M7 reopened TeX Gyre Heros text keeps the fallback chain",

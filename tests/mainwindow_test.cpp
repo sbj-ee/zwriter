@@ -33,6 +33,9 @@
 #include "MainWindow.hpp"
 #include "OutlineDraftDialog.hpp"
 #include <QMenu>
+#include <QClipboard>
+#include <QMimeData>
+#include <QTextBlock>
 #include <QPlainTextEdit>
 #include <QPageLayout>
 #include <QPageSize>
@@ -5979,6 +5982,155 @@ void testOpenBook(const QString &dir)
     }
 }
 
+
+// List item spacing (1.31.1): 6 pt (8 px) below every bulleted / numbered item.
+QString listShape(QTextDocument *doc)
+{
+    QStringList out;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        out << QStringLiteral("%1%2:%3").arg(b.textList() ? QStringLiteral("L") : QStringLiteral("p"),
+                                            b.text().isEmpty() ? QStringLiteral("_") : b.text(),
+                                            QString::number(b.blockFormat().bottomMargin(), 'f', 1));
+    }
+    return out.join(QLatin1Char(' '));
+}
+
+void testListItemSpacing(const QString &dir)
+{
+    const QString gap = QStringLiteral("8.0");
+    for (const QString &kind : {QStringLiteral("Bulleted List"), QStringLiteral("Numbered List")}) {
+        const QString tag = QStringLiteral("LS ") + kind + QStringLiteral(": ");
+        MainWindow win;
+        win.show();
+        QTextEdit *ed = editorOf(win);
+        QAction *list = actionNamed(win, kind);
+        check(ed && list, qPrintable(tag + QStringLiteral("editor and action found")));
+        if (!ed || !list) {
+            continue;
+        }
+        ed->setFocus();
+        QTest::keyClicks(ed, QStringLiteral("Lead in"));
+        QTest::keyClick(ed, Qt::Key_Return);
+        list->trigger();
+        QTest::keyClicks(ed, QStringLiteral("First item"));
+        QTest::keyClick(ed, Qt::Key_Return); // Enter continues the list
+        QTest::keyClicks(ed, QStringLiteral("Second item"));
+        QTest::keyClick(ed, Qt::Key_Return);
+        QTest::keyClicks(ed, QStringLiteral("Third item"));
+        QTextDocument *doc = ed->document();
+        const QString three = QStringLiteral("pLead in:0.0 LFirst item:%1 LSecond item:%1 LThird item:%1").arg(gap);
+        check(listShape(doc) == three, qPrintable(tag + QStringLiteral("toggle on and Enter continuation give 6 pt below each item")),
+              listShape(doc));
+
+        // Undo / redo of typing keeps the spacing right, one edit per undo.
+        doc->undo();
+        check(listShape(doc) == QStringLiteral("pLead in:0.0 LFirst item:%1 LSecond item:%1 L_:%1").arg(gap),
+              qPrintable(tag + QStringLiteral("one undo removes the last typed item text, the item stays spaced")), listShape(doc));
+        doc->redo();
+        check(listShape(doc) == three, qPrintable(tag + QStringLiteral("redo restores it with spacing")), listShape(doc));
+
+        // Enter on an empty item ends the list and restores the margin.
+        QTest::keyClick(ed, Qt::Key_Return);
+        check(listShape(doc) == three + QStringLiteral(" L_:%1").arg(gap), qPrintable(tag + QStringLiteral("Enter makes a new empty item")),
+              listShape(doc));
+        QTest::keyClick(ed, Qt::Key_Return);
+        check(listShape(doc) == three + QStringLiteral(" p_:0.0"), qPrintable(tag + QStringLiteral("Enter on the empty item ends the list, margin back to 0")),
+              listShape(doc));
+        doc->undo();
+        check(listShape(doc) == three + QStringLiteral(" L_:%1").arg(gap), qPrintable(tag + QStringLiteral("one undo brings the empty item back, spaced")),
+              listShape(doc));
+        doc->redo();
+        check(listShape(doc) == three + QStringLiteral(" p_:0.0"), qPrintable(tag + QStringLiteral("redo ends the list again")),
+              listShape(doc));
+
+        // Toggle off on one item.
+        QTextCursor c(doc->findBlockByNumber(2));
+        ed->setTextCursor(c);
+        check(list->isChecked(), qPrintable(tag + QStringLiteral("action checked inside the list")));
+        list->trigger();
+        check(listShape(doc) == QStringLiteral("pLead in:0.0 LFirst item:%1 pSecond item:0.0 LThird item:%1 p_:0.0").arg(gap),
+              qPrintable(tag + QStringLiteral("toggle off restores the paragraph margin")), listShape(doc));
+        doc->undo();
+        check(listShape(doc) == three + QStringLiteral(" p_:0.0"), qPrintable(tag + QStringLiteral("one undo puts the item back in the list, spaced")),
+              listShape(doc));
+        doc->redo();
+        check(listShape(doc) == QStringLiteral("pLead in:0.0 LFirst item:%1 pSecond item:0.0 LThird item:%1 p_:0.0").arg(gap),
+              qPrintable(tag + QStringLiteral("redo takes it out again")), listShape(doc));
+        doc->undo();
+
+        // Backspace at the start of an empty item ends the list there.
+        // Back on the last item, Enter makes an empty item, Backspace there ends the list.
+        QTextCursor last(doc->findBlockByNumber(3));
+        last.movePosition(QTextCursor::EndOfBlock);
+        ed->setTextCursor(last);
+        QTest::keyClick(ed, Qt::Key_Return);
+        check(listShape(doc) == three + QStringLiteral(" L_:%1 p_:0.0").arg(gap), qPrintable(tag + QStringLiteral("Enter after the last item")),
+              listShape(doc));
+        QTest::keyClick(ed, Qt::Key_Backspace);
+        check(!ed->textCursor().currentList() && qFuzzyIsNull(ed->textCursor().blockFormat().bottomMargin()),
+              qPrintable(tag + QStringLiteral("Backspace at an empty item ends the list, margin back to 0")), listShape(doc));
+        doc->undo();
+        check(listShape(doc) == three + QStringLiteral(" L_:%1 p_:0.0").arg(gap),
+              qPrintable(tag + QStringLiteral("one undo of Backspace restores the empty item, spaced")), listShape(doc));
+
+        // Save / reload through the window.
+        const QString path = dir + QStringLiteral("/list-spacing-%1.odt").arg(kind.left(1).toLower());
+        QString err;
+        check(DocumentIo::save(doc, path, DocumentIo::Format::Odt, &err), qPrintable(tag + QStringLiteral("save ODT")), err);
+        const QString savedShape = listShape(doc);
+        MainWindow other;
+        other.show();
+        check(other.openPathForTest(path), qPrintable(tag + QStringLiteral("reopen ODT")));
+        QTextEdit *oed = editorOf(other);
+        check(oed && listShape(oed->document()) == savedShape, qPrintable(tag + QStringLiteral("reopened document has the same spacing")),
+              oed ? listShape(oed->document()) : QString());
+        check(oed && !oed->document()->isModified() && !isDirty(other), qPrintable(tag + QStringLiteral("reopened document is not modified")));
+    }
+
+    // Rich-text HTML paste of lists.
+    {
+        MainWindow win;
+        win.show();
+        auto *ed = qobject_cast<PageTextEdit *>(editorOf(win));
+        check(ed != nullptr, "LS paste: editor is a PageTextEdit");
+        if (ed) {
+            auto *mime = new QMimeData;
+            mime->setHtml(QStringLiteral("<p>Lead in</p><ul><li>First item</li><li>Second item</li><li>Third item</li></ul>"
+                                        "<p>After</p><ol><li>One</li><li>Two</li></ol>"));
+            QGuiApplication::clipboard()->setMimeData(mime);
+            ed->paste();
+            QTextDocument *doc = ed->document();
+            QString shape = listShape(doc);
+            // Qt gives pasted HTML lists 12 px above the first and below the last item.
+            check(shape == QStringLiteral("pLead in:12.0 LFirst item:8.0 LSecond item:8.0 LThird item:12.0 pAfter:12.0 LOne:8.0 LTwo:12.0"),
+                  "LS paste: pasted bulleted and numbered items are spaced", shape);
+            doc->undo();
+            check(doc->isEmpty() || doc->toPlainText().trimmed().isEmpty(), "LS paste: one undo removes the paste", doc->toPlainText());
+            doc->redo();
+            check(listShape(doc) == shape, "LS paste: redo restores the paste with spacing", listShape(doc));
+            QGuiApplication::clipboard()->clear();
+
+            // A list pasted into an existing list item.
+            QTextCursor c(doc->findBlockByNumber(2));
+            c.movePosition(QTextCursor::EndOfBlock);
+            ed->setTextCursor(c);
+            auto *more = new QMimeData;
+            more->setHtml(QStringLiteral("<ul><li>Fourth item</li><li>Fifth item</li></ul>"));
+            QGuiApplication::clipboard()->setMimeData(more);
+            ed->paste();
+            shape = listShape(doc);
+            bool allSpaced = true;
+            for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+                if (b.textList() && b.blockFormat().bottomMargin() < 7.9) {
+                    allSpaced = false;
+                }
+            }
+            check(allSpaced, "LS paste into a list: every list item has spacing", shape);
+            QGuiApplication::clipboard()->clear();
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     QTemporaryDir settingsDir;
@@ -6197,6 +6349,7 @@ int main(int argc, char **argv)
     testCommentsWindow(dataDir.path());
     testCommentsSave(dataDir.path());
     testOpenBook(dataDir.path());
+    testListItemSpacing(dataDir.path());
     if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_DIR")) {
         shotComments(qEnvironmentVariable("ZW_COMMENTS_SHOT_DIR"));
     }

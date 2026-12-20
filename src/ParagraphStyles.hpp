@@ -101,4 +101,24 @@ inline qreal ptToPx(qreal pt) { return pt * 96.0 / 72.0; }
 // text-align), for HTML/EPUB export. Empty when there is nothing to say.
 QString blockCss(const QTextBlockFormat &format);
 
+// List item spacing (1.31.1): a modest gap after every bulleted / numbered
+// list item, so consecutive (often multi-line) items no longer sit at plain
+// line height. It is the block's bottom margin, so the wrapped lines inside
+// an item keep their line height, and it is saved and exported like any
+// other paragraph spacing (ODT fo:margin-bottom, RTF \sa, HTML/EPUB CSS,
+// PDF / print layout).
+constexpr qreal kListItemSpacingPt = 6.0;
+// Marks a bottom margin that syncListItemSpacing() added, so leaving the list
+// (toggle off, Backspace / Enter at an empty item, undo) takes exactly that
+// margin away again. In memory only: never written to a file.
+constexpr int ListSpacingProperty = QTextFormat::UserProperty + 0x5A03;
+// Brings every block in line with the rule above:
+//  - a list item without spacing below gets kListItemSpacingPt below;
+//  - a list item reloaded with exactly that spacing (saved by 1.31.1) is
+//    marked again, so leaving the list still restores it;
+//  - a block that left its list loses the spacing that was added for it.
+// Spacing a paragraph or a file set itself (any other value) is left alone.
+// Returns true when anything changed. Callers decide about undo.
+bool syncListItemSpacing(QTextDocument *doc);
+
 } // namespace ParagraphStyles

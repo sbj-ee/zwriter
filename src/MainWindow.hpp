@@ -466,6 +466,7 @@ private:
     int m_pageCount = 1;              // cached QTextDocument::pageCount()
     QTimer *m_statusTimer = nullptr;  // debounced word count / page label
     bool m_suppressDirty = false;     // layout-only document changes in progress
+    bool m_syncingListSpacing = false; // inside the list item spacing pass (1.31.1)
     // Format > Page Numbers: header/footer as it was when numbers were turned
     // off (restored when turned back on), and the band the toggle itself filled.
     struct PageNumbersSnapshot {

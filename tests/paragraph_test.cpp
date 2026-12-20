@@ -24,6 +24,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <QTextList>
 
 #include <cmath>
 #include <cstdio>
@@ -280,6 +281,159 @@ void testLayout()
 }
 } // namespace
 
+// List item spacing (1.31.1)
+QList<qreal> bottoms(const QTextDocument &doc)
+{
+    QList<qreal> out;
+    for (QTextBlock b = doc.begin(); b.isValid(); b = b.next()) {
+        out << b.blockFormat().bottomMargin();
+    }
+    return out;
+}
+QString bottomsText(const QTextDocument &doc)
+{
+    QStringList s;
+    for (qreal v : bottoms(doc)) {
+        s << QString::number(v, 'f', 2);
+    }
+    return s.join(QLatin1Char(','));
+}
+bool allNear(const QList<qreal> &got, const QList<qreal> &want)
+{
+    if (got.size() != want.size()) {
+        return false;
+    }
+    for (int i = 0; i < got.size(); ++i) {
+        if (!near(got.at(i), want.at(i), 0.05)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void testListSpacing(const QString &dir)
+{
+    const qreal gap = ptToPx(kListItemSpacingPt);
+    check(near(gap, 8.0, 0.01), "S list item spacing is 6 pt (8 px)", QString::number(gap));
+
+    // A document as 1.31.0 left it: list items without spacing.
+    QTextDocument doc;
+    QTextCursor c(&doc);
+    c.insertText(QStringLiteral("Lead in"));
+    QTextListFormat bf;
+    bf.setStyle(QTextListFormat::ListDisc);
+    bf.setIndent(1);
+    c.insertBlock();
+    c.createList(bf);
+    c.insertText(QStringLiteral("First item"));
+    c.insertBlock();
+    c.insertText(QStringLiteral("Second item, long enough to wrap onto a second line in a narrow column"));
+    c.insertBlock();
+    c.insertText(QStringLiteral("Third item"));
+    // Out of the list: a plain paragraph after it.
+    c.insertBlock(QTextBlockFormat());
+    if (QTextList *l = c.block().textList()) {
+        l->remove(c.block());
+    }
+    c.insertText(QStringLiteral("After"));
+    c.insertBlock(QTextBlockFormat());
+    QTextListFormat nf;
+    nf.setStyle(QTextListFormat::ListDecimal);
+    nf.setIndent(1);
+    c.createList(nf);
+    c.insertText(QStringLiteral("One"));
+    c.insertBlock();
+    c.insertText(QStringLiteral("Two"));
+    check(allNear(bottoms(doc), {0, 0, 0, 0, 0, 0, 0}), "S before: no spacing", bottomsText(doc));
+
+    check(syncListItemSpacing(&doc), "S sync changes the document");
+    check(allNear(bottoms(doc), {0, gap, gap, gap, 0, gap, gap}),
+          "S bulleted and numbered items get 6 pt below; other paragraphs unchanged", bottomsText(doc));
+    check(!syncListItemSpacing(&doc), "S second sync is a no-op");
+
+    // Within an item, wrapped lines keep their distance.
+    doc.setTextWidth(220);
+    doc.documentLayout();
+    {
+        QTextBlock second = doc.findBlockByNumber(2);
+        QTextLayout *lay = second.layout();
+        check(lay->lineCount() >= 2, "S second item wraps");
+        if (lay->lineCount() >= 2) {
+            const qreal within = lay->lineAt(1).y() - lay->lineAt(0).y();
+            const QRectF r2 = doc.documentLayout()->blockBoundingRect(second);
+            const QRectF r3 = doc.documentLayout()->blockBoundingRect(second.next());
+            const qreal between = (r3.top() + lay->lineAt(0).y()) - (r2.top() + lay->lineAt(lay->lineCount() - 1).y());
+            check(between > within + gap - 0.5, "S gap between items is larger than the line spacing within an item",
+                  QStringLiteral("within=%1 between=%2").arg(within).arg(between));
+        }
+    }
+
+    // CSS used by HTML / EPUB export carries the spacing.
+    check(blockCss(doc.findBlockByNumber(1).blockFormat()).contains(QLatin1String("margin-bottom:8.0px")),
+          "S CSS export: margin-bottom 8 px", blockCss(doc.findBlockByNumber(1).blockFormat()));
+
+    for (DocumentIo::Format fmt : {DocumentIo::Format::Odt, DocumentIo::Format::Rtf}) {
+        const QString ext = fmt == DocumentIo::Format::Odt ? QStringLiteral("odt") : QStringLiteral("rtf");
+        const QString path = dir + QStringLiteral("/list.") + ext;
+        QString err;
+        check(DocumentIo::save(&doc, path, fmt, &err), qPrintable(QStringLiteral("S save ") + ext), err);
+        if (fmt == DocumentIo::Format::Odt) {
+            check(member(path, QStringLiteral("content.xml")).contains(QLatin1String("fo:margin-bottom=\"6pt\"")),
+                  "S ODT writes fo:margin-bottom 6pt");
+        } else {
+            QFile f(path);
+            check(f.open(QIODevice::ReadOnly) && f.readAll().contains("\\sa120"), "S RTF writes \\sa120 (6 pt)");
+        }
+        QTextDocument back;
+        check(DocumentIo::load(&back, path, &err), qPrintable(QStringLiteral("S reopen ") + ext), err);
+        check(!back.isModified(), qPrintable(QStringLiteral("S reopened ") + ext + QStringLiteral(" is not modified")));
+        if (fmt == DocumentIo::Format::Odt) {
+            check(allNear(bottoms(back), {0, gap, gap, gap, 0, gap, gap}), "S ODT round trip keeps the spacing",
+                  bottomsText(back));
+            // Saved by 1.31.1: leaving the list still restores the margin.
+            QTextBlock item = back.findBlockByNumber(2);
+            item.textList()->remove(item);
+            syncListItemSpacing(&back);
+            check(near(item.blockFormat().bottomMargin(), 0.0, 0.05), "S reloaded item taken out of its list: margin back to 0",
+                  QString::number(item.blockFormat().bottomMargin()));
+        } else {
+            // zwriter's RTF reader keeps list markers as text, not lists.
+            check(near(back.findBlockByNumber(2).blockFormat().bottomMargin(), gap, 0.05), "S RTF round trip keeps the spacing",
+                  bottomsText(back));
+        }
+    }
+
+    // An older file (no spacing on its list items) gets the spacing when opened.
+    {
+        QTextDocument older;
+        QTextCursor oc(&older);
+        oc.createList(QTextListFormat::ListDisc);
+        oc.insertText(QStringLiteral("First item"));
+        oc.insertBlock();
+        oc.insertText(QStringLiteral("Second item"));
+        const QString path = dir + QStringLiteral("/older.odt");
+        QString err;
+        DocumentIo::save(&older, path, DocumentIo::Format::Odt, &err);
+        QTextDocument back;
+        DocumentIo::load(&back, path, &err);
+        check(allNear(bottoms(back), {gap, gap}) && !back.isModified(),
+              "S older ODT: list items spaced on open, document not modified", bottomsText(back));
+    }
+
+    // Spacing a file set itself (other than 0) is kept.
+    {
+        QTextDocument custom;
+        QTextCursor cc(&custom);
+        cc.createList(QTextListFormat::ListDisc);
+        cc.insertText(QStringLiteral("First item"));
+        QTextBlockFormat f = cc.blockFormat();
+        f.setBottomMargin(12.0);
+        cc.setBlockFormat(f);
+        syncListItemSpacing(&custom);
+        check(near(custom.firstBlock().blockFormat().bottomMargin(), 12.0, 0.05), "S custom list item spacing kept");
+    }
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
@@ -291,6 +445,7 @@ int main(int argc, char **argv)
     testDialog();
     testCss();
     testLayout();
+    testListSpacing(tmp.path());
     std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
     return g_failures ? 1 : 0;
 }

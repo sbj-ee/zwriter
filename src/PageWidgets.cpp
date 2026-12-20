@@ -1,6 +1,7 @@
 #include "PageWidgets.hpp"
 #include "Scripts.hpp"
 #include "Annotations.hpp"
+#include "ParagraphStyles.hpp"
 #include "SpellTooltip.hpp"
 #include <cmath>
 #include <QTextLayout>
@@ -276,8 +277,11 @@ void PageTextEdit::insertMimeContents(const QMimeData *source)
     }
     edit.endEditBlock();
     QTextCursor c = textCursor();
+    c.beginEditBlock(); // the paste and its list spacing: one undo step
     c.insertFragment(QTextDocumentFragment(&tmp));
     setTextCursor(c);
+    ParagraphStyles::syncListItemSpacing(document()); // list item spacing (1.31.1)
+    c.endEditBlock();
     ensureCursorVisible();
 }
 
