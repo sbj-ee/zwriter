@@ -102,6 +102,8 @@
 #include <QScrollBar>
 #include <QSettings>
 #include "HelpDialog.hpp"
+#include "EquationDialog.hpp"
+#include "EquationObjects.hpp"
 #include "SymbolDialog.hpp"
 #include "Symbols.hpp"
 #include <QSignalBlocker>
@@ -1301,6 +1303,12 @@ void MainWindow::buildInsertMenu()
     m_symbolAction->setToolTip(QStringLiteral("Insert a Greek letter or EE symbol (Ctrl+Shift+Y)"));
     connect(m_symbolAction, &QAction::triggered, this, &MainWindow::showSymbolDialog);
     addAction(m_symbolAction);
+    m_equationAction = m_insertMenu->addAction(QStringLiteral("&Equation…"));
+    m_equationAction->setObjectName(QStringLiteral("insertEquation"));
+    m_equationAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_J));
+    m_equationAction->setToolTip(QStringLiteral("Write a math equation in LaTeX, with a live preview (Ctrl+Shift+J)"));
+    connect(m_equationAction, &QAction::triggered, this, &MainWindow::showEquationDialog);
+    addAction(m_equationAction);
     // The on/off switch lives in View (built next); created here so the key filter has it.
     m_symbolAutocompleteAction = new QAction(QStringLiteral("Symbol &Autocomplete (\\alpha → α)"), this);
     m_symbolAutocompleteAction->setObjectName(QStringLiteral("symbolAutocomplete"));
@@ -2382,6 +2390,11 @@ void MainWindow::applyTheme()
     }
     if (m_editor) {
         m_editor->setDarkPage(c.id != QLatin1String("paper")); // shade of Code Blocks
+        if (!m_equationPainter) {
+            m_equationPainter = EquationPainter::install(m_editor->document());
+        }
+        m_equationPainter->setColor(c.pageFg);
+        m_editor->viewport()->update();
     }
     updateColumnCap();
 
@@ -2749,6 +2762,40 @@ void MainWindow::showEditorContextMenu(const QPoint &pos)
 
     menu->exec(m_editor->viewport()->mapToGlobal(pos));
     delete menu;
+}
+
+void MainWindow::showEquationDialog()
+{
+    if (!m_editor) {
+        return;
+    }
+    EquationDialog dlg(Theme::colors(m_themeId), this);
+    dlg.setSizeVisible(!m_markdownMode);
+    qreal pt = m_editor->textCursor().charFormat().fontPointSize();
+    if (pt <= 0) {
+        pt = m_editor->document()->defaultFont().pointSizeF();
+    }
+    dlg.setPointSize(pt > 0 ? pt : qreal(kDefaultBodyPointSize));
+    if (dlg.exec() == QDialog::Accepted) {
+        insertEquation(dlg.latex(), dlg.pointSize());
+    }
+}
+
+bool MainWindow::insertEquation(const QString &latex, qreal pointSize)
+{
+    if (!m_editor) {
+        return false;
+    }
+    QTextCursor c = m_editor->textCursor();
+    if (m_markdownMode) {
+        Equations::insertMarkdown(c, latex);
+    } else if (!Equations::insertDisplay(c, latex, pointSize)) {
+        statusBar()->showMessage(QStringLiteral("The equation could not be inserted."), 5000);
+        return false;
+    }
+    m_editor->setTextCursor(c);
+    m_editor->setFocus();
+    return true;
 }
 
 void MainWindow::insertImageFromFile()

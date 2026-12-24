@@ -20,17 +20,6 @@
 
 namespace PrintLayout {
 
-qreal layoutDpi()
-{
-    if (QCoreApplication::testAttribute(Qt::AA_Use96Dpi)) {
-        return 96.0;
-    }
-    if (const QScreen *screen = QGuiApplication::primaryScreen()) {
-        return qRound(screen->logicalDotsPerInchY());
-    }
-    return 100.0; // Qt's own fallback without a screen
-}
-
 QSizeF sheetSizeMm(const QPageLayout &layout)
 {
     return layout.fullRect(QPageLayout::Millimeter).size();

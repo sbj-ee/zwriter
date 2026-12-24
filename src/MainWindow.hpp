@@ -190,6 +190,10 @@ public:
     QMenu *insertMenu() const { return m_insertMenu; }
     class SymbolDialog *symbolDialog() const;
     void showSymbolDialog();
+    QAction *equationAction() const { return m_equationAction; }
+    // Insert > Equation…: the editor window, then insertEquation().
+    void showEquationDialog();
+    bool insertEquation(const QString &latex, qreal pointSize);
     // Help → zwriter Help (F1); public for tests.
     QAction *helpGuideAction() const { return m_helpGuideAction; }
     class HelpDialog *helpDialog() const;
@@ -540,6 +544,8 @@ private:
     QAction *m_symbolAutocompleteAction = nullptr;
     QAction *m_mathReplaceAction = nullptr;
     QPointer<class SymbolDialog> m_symbolDialog;
+    QAction *m_equationAction = nullptr;
+    QPointer<class EquationPainter> m_equationPainter; // owned by the document's layout
     class Ruler *m_ruler = nullptr;
     QPointer<class ParagraphDialog> m_paragraphDialog;
     void applyNamedStyle(const QString &name);

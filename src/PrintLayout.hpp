@@ -1,8 +1,11 @@
 #pragma once
 
+#include <QCoreApplication>
+#include <QGuiApplication>
 #include <QMarginsF>
 #include <QPageLayout>
 #include <QRectF>
+#include <QScreen>
 #include <QSizeF>
 
 #include <functional>
@@ -22,7 +25,16 @@ namespace PrintLayout {
 
 // DPI QTextDocument uses for point sizes when it has no paint device
 // (mirrors Qt's qt_defaultDpiY()).
-qreal layoutDpi();
+inline qreal layoutDpi()
+{
+    if (QCoreApplication::testAttribute(Qt::AA_Use96Dpi)) {
+        return 96.0;
+    }
+    if (const QScreen *screen = QGuiApplication::primaryScreen()) {
+        return qRound(screen->logicalDotsPerInchY());
+    }
+    return 100.0; // Qt's own fallback without a screen
+}
 
 // Physical sheet size in mm, honouring the orientation (QPageLayout::pageSize()
 // is always portrait).

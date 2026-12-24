@@ -287,6 +287,12 @@ void applyImage(QTextCursor &selection, const QString &name, qreal width, qreal 
         return;
     }
     const int at = qMin(selection.position(), selection.anchor());
+    // zwriter's own properties (an equation's LaTeX) stay with the picture.
+    QTextCharFormat own;
+    const QMap<int, QVariant> before = selection.charFormat().properties();
+    for (auto it = before.lowerBound(QTextFormat::UserProperty); it != before.cend(); ++it) {
+        own.setProperty(it.key(), it.value());
+    }
     selection.beginEditBlock();
     selection.removeSelectedText();
     if (wrap == Wrap::Inline) {
@@ -305,9 +311,12 @@ void applyImage(QTextCursor &selection, const QString &name, qreal width, qreal 
                                  .arg(qRound(height))
                                  .arg(wrap == Wrap::Left ? QStringLiteral("left") : QStringLiteral("right")));
     }
-    selection.endEditBlock();
     selection.setPosition(at);
     selection.setPosition(at + 1, QTextCursor::KeepAnchor);
+    if (own.propertyCount() > 0) {
+        selection.mergeCharFormat(own);
+    }
+    selection.endEditBlock();
 }
 
 QSize naturalSize(const QTextDocument *doc, const QString &name)

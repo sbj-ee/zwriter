@@ -66,6 +66,8 @@
 #include "RecoveryDialog.hpp"
 #include "PageSetup.hpp"
 #include "Ruler.hpp"
+#include "EquationDialog.hpp"
+#include "EquationObjects.hpp"
 #include "SymbolDialog.hpp"
 #include "Symbols.hpp"
 #include <QToolButton>
@@ -3019,6 +3021,93 @@ void testPageMargins(const QString &root)
         s.remove(QLatin1String(k));
     }
     s.sync();
+}
+
+// Insert > Equation… in the real window.
+void testEquation()
+{
+    const QString shots = qEnvironmentVariable("ZW_SHOT_DIR");
+    MainWindow w;
+    w.resize(1000, 700);
+    w.show();
+    QApplication::processEvents();
+    QTextEdit *ed = editorOf(w);
+    check(w.equationAction() && w.insertMenu()->actions().contains(w.equationAction()), "Q Equation… is in the Insert menu");
+    for (QAction *a : w.findChildren<QAction *>()) {
+        check(a == w.equationAction() || !a->shortcuts().contains(w.equationAction()->shortcut()),
+              "Q its shortcut is not used elsewhere", a->text());
+    }
+    ed->setFocus();
+    QTest::keyClicks(ed, QStringLiteral("Before"));
+    const QString latex = QStringLiteral("x = \\frac{-b}{2a}");
+
+    // Through the window: type, then Ctrl+Enter.
+    bool seen = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *dlg = qobject_cast<EquationDialog *>(QApplication::activeModalWidget());
+        if (!dlg) {
+            return;
+        }
+        seen = true;
+        QApplication::processEvents();
+        dlg->setLatex(latex);
+        if (!shots.isEmpty()) {
+            QDir().mkpath(shots);
+            dlg->grab().save(shots + QStringLiteral("/equation-window.png"));
+        }
+        QTest::keyClick(dlg->edit(), Qt::Key_Return, Qt::ControlModifier);
+        if (dlg->isVisible()) { // never leave the test hanging in exec()
+            check(false, "Q Ctrl+Enter inserts");
+            dlg->done(QDialog::Rejected);
+        }
+    });
+    w.equationAction()->trigger();
+    check(seen, "Q the action opens the window");
+    const QList<QTextImageFormat> pictures = Images::imageFormats(ed->document());
+    check(pictures.size() == 1 && Equations::latexOf(pictures.constFirst()) == latex, "Q the equation is in the document");
+    QTest::keyClicks(ed, QStringLiteral("After"));
+    check(ed->toPlainText() == QStringLiteral("Before\n\uFFFC\nAfter"), "Q typing goes on below it", ed->toPlainText());
+
+    // Visible on every theme: some pixel of the equation's line stands out from the page.
+    const auto inkSeen = [&](const QString &theme) {
+        QApplication::processEvents();
+        const int fg = qGray(Theme::colors(theme).pageFg.rgb());
+        const int bg = qGray(Theme::colors(theme).pageBg.rgb());
+        QTextCursor c(ed->document());
+        c.setPosition(int(ed->toPlainText().indexOf(QChar(0xFFFC))));
+        const QRect line = ed->cursorRect(c);
+        const QImage img = ed->viewport()->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const qreal dpr = img.devicePixelRatio();
+        int n = 0;
+        for (int y = 0; y < img.height(); ++y) {
+            for (int x = 0; x < img.width(); ++x) {
+                // Thin strokes are blended: nearer the ink than the page.
+                const int g = qGray(img.pixel(x, y));
+                n += y >= line.top() * dpr && y <= line.bottom() * dpr && qAbs(g - fg) < qAbs(g - bg);
+            }
+        }
+        if (!shots.isEmpty()) {
+            w.grab().save(shots + QStringLiteral("/equation-%1.png").arg(theme));
+        }
+        return n;
+    };
+    QMetaObject::invokeMethod(&w, "setThemeDark");
+    check(inkSeen(QStringLiteral("dark")) > 20, "Q readable on the dark theme");
+    QMetaObject::invokeMethod(&w, "setThemeInverse");
+    check(inkSeen(QStringLiteral("inverse")) > 20, "Q readable on the inverse theme");
+    QTemporaryDir dir;
+    const QString odt = dir.filePath(QStringLiteral("eq.odt"));
+    const QString pdf = shots.isEmpty() ? dir.filePath(QStringLiteral("eq.pdf")) : shots + QStringLiteral("/equation.pdf");
+    check(w.exportPdfTo(pdf), "Q exports a PDF"); // from the inverse theme: must still be black
+    check(w.saveToPathForTest(odt), "Q saves");
+    QTextDocument back;
+    check(DocumentIo::load(&back, odt), "Q reopens");
+    const QList<QTextImageFormat> saved = Images::imageFormats(&back);
+    check(saved.size() == 1 && qAbs(saved.constFirst().width() - pictures.constFirst().width()) < 1.0
+              && qAbs(saved.constFirst().height() - pictures.constFirst().height()) < 1.0,
+          "Q the saved picture has the same size");
+    QMetaObject::invokeMethod(&w, "setThemePaper");
+    check(inkSeen(QStringLiteral("paper")) > 20, "Q readable on the paper theme");
 }
 
 // 1.13.0: Insert > Symbol… and \name autocomplete in the real window.
@@ -6242,6 +6331,11 @@ int main(int argc, char **argv)
         std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
         return g_failures ? 1 : 0;
     }
+    if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_EQUATION")) { // quick local runs / screenshots
+        testEquation();
+        std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
+        return g_failures ? 1 : 0;
+    }
     if (qEnvironmentVariableIsSet("ZW_TEST_ONLY_SYMBOLS")) { // quick local runs / screenshots
         testSymbols();
         testSubSuperscript(dataDir.path());
@@ -6324,6 +6418,7 @@ int main(int argc, char **argv)
     testNewFromOutline(dataDir.path());
     testPageSizeAndUnits(dataDir.path());
     testPageMargins(dataDir.path());
+    testEquation();
     testSymbols();
     testSubSuperscript(dataDir.path());
     testNestedScripts(dataDir.path());

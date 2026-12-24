@@ -158,6 +158,10 @@ add_executable(zwriter
   src/PageSettingsDialog.hpp
   src/Symbols.cpp
   src/Symbols.hpp
+  src/EquationDialog.cpp
+  src/EquationDialog.hpp
+  src/EquationObjects.cpp
+  src/EquationObjects.hpp
   src/SymbolDialog.cpp
   src/SymbolDialog.hpp
   src/Images.hpp
@@ -388,6 +392,24 @@ if(ZWRITER_BUILD_TESTS)
   target_link_libraries(equation_test PRIVATE zwriter_equation)
   add_test(NAME equation COMMAND equation_test)
   set_tests_properties(equation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  # Insert > Equation: templates, slots, completion, messages, insertion.
+  find_package(Qt6 REQUIRED COMPONENTS Widgets Test)
+  add_executable(equation_dialog_test
+    tests/equation_dialog_test.cpp
+    src/EquationDialog.cpp
+    src/EquationDialog.hpp
+    src/EquationObjects.cpp
+    src/EquationObjects.hpp
+    src/Images.cpp
+    src/Images.hpp
+    src/Theme.cpp
+    src/Theme.hpp
+  )
+  target_include_directories(equation_dialog_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(equation_dialog_test PRIVATE Qt6::Widgets Qt6::Test zwriter_equation)
+  add_test(NAME equation_dialog COMMAND equation_dialog_test)
+  set_tests_properties(equation_dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   # Images in documents: ODT pictures round trip, LibreOffice-shaped frames.
   add_executable(images_test

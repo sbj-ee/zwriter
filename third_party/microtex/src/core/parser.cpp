@@ -521,7 +521,7 @@ sptr<Atom> TeXParser::processEscape() {
 
   // not a valid command or symbol or predefined Formula found
   if (!_isPartial) {
-    throw ex_parse("Unknown symbol or command or predefined Formula: '" + cmd + "'");
+    throw ex_parse("Unknown command: \\" + cmd);
   }
   // Show invalid command
   auto rm = sptrOf<RomanAtom>(Formula(L"\\backslash " + command)._root);
