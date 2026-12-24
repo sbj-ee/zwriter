@@ -1,5 +1,7 @@
 #include "ZipPackage.hpp"
 #include "BookExport.hpp"
+#include "Images.hpp"
+#include "PrintLayout.hpp"
 #include "Scripts.hpp"
 #include "AnnotationMarks.hpp"
 
@@ -549,6 +551,8 @@ struct Css {
     }
 };
 
+constexpr qreal kBodyPt = 12.0; // the body text that is 1em in an EPUB
+
 struct EpubImage {
     QString file;
     QByteArray png;
@@ -567,9 +571,25 @@ QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QL
         }
         const QTextCharFormat cf = f.charFormat();
         if (cf.isImageFormat()) {
-            const QImage img = imageOf(d.resource(QTextDocument::ImageResource, QUrl(cf.toImageFormat().name())));
+            QImage img = imageOf(d.resource(QTextDocument::ImageResource, QUrl(cf.toImageFormat().name())));
             if (img.isNull()) {
                 continue;
+            }
+            QString attributes = QStringLiteral(" alt=\"\"");
+            const QString latex = cf.stringProperty(Images::LatexProperty);
+            if (!latex.isEmpty()) {
+                // An equation is a high-resolution picture the size of its text:
+                // in em, it follows the size the reader chooses. White behind it,
+                // or its black ink is lost on a reader's dark page.
+                const qreal em = cf.toImageFormat().width() * 72.0 / PrintLayout::layoutDpi() / kBodyPt;
+                attributes = QStringLiteral(" alt=\"%1\"").arg(esc(latex.simplified()));
+                if (em > 0) {
+                    attributes += QStringLiteral(" style=\"width:%1em;height:auto;\"").arg(QString::number(em, 'f', 2));
+                }
+                QImage onWhite(img.size(), QImage::Format_RGB32);
+                onWhite.fill(Qt::white);
+                QPainter(&onWhite).drawImage(QRect(QPoint(), img.size()), img);
+                img = onWhite.convertToFormat(QImage::Format_Grayscale8);
             }
             EpubImage ei;
             ei.file = QStringLiteral("images/c%1-%2.png").arg(chapter).arg(images->size() + 1);
@@ -577,7 +597,7 @@ QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QL
             buf.open(QIODevice::WriteOnly);
             img.save(&buf, "PNG");
             images->append(ei);
-            out += QStringLiteral("<img src=\"%1\" alt=\"\"/>").arg(ei.file);
+            out += QStringLiteral("<img src=\"%1\"").arg(ei.file) + attributes + QStringLiteral("/>");
             continue;
         }
         QStringList open, close;

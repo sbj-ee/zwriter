@@ -12,6 +12,8 @@
 #include "BookManifest.hpp"
 #include "Captions.hpp"
 #include "DocumentIo.hpp"
+#include "Equation.hpp"
+#include "EquationObjects.hpp"
 #include "ParagraphStyles.hpp"
 
 #include <QAbstractTextDocumentLayout>
@@ -108,6 +110,7 @@ QTextBlock findText(const QTextDocument &d, const QString &prefix)
     }
     return QTextBlock();
 }
+const QString kLift = QStringLiteral("L = \\frac{1}{2} \\rho v^2 S C_L \\quad\n\\text{\"if\" } \\alpha < \\alpha_s");
 } // namespace
 
 int main(int argc, char **argv)
@@ -160,6 +163,9 @@ int main(int argc, char **argv)
         c.insertText(QStringLiteral("\treturn  a < b && c;"));
         c.insertBlock();
         c.insertText(QStringLiteral("}"));
+        c.insertBlock(QTextBlockFormat(), QTextCharFormat());
+        c.insertText(QStringLiteral("The lift of a wing:"));
+        check(Equations::insertDisplay(c, kLift, 12), "setup: equation");
         QString err;
         const bool saved = DocumentIo::save(&d, dir + QStringLiteral("/02 Birds.odt"), DocumentIo::Format::Odt, &err);
         check(saved, "setup: ODT chapter saved", err);
@@ -310,6 +316,21 @@ int main(int argc, char **argv)
     check(ch2.contains(QLatin1String("Figure 2.1. Swans")) && ch2.contains(QLatin1String("class=\"caption"))
               && ch2.contains(QLatin1String("<img src=\"images/c2-1.png\"")) && ch2.contains(QLatin1String("<h1>Birds</h1>")),
           "E chapter 2: title, picture, numbered caption", ch2.left(600));
+    {
+        // Q: the equation, at the size of the text around it (it is a 600 dpi picture).
+        const qsizetype at = ch2.indexOf(QLatin1String("<img src=\"images/c2-2.png\""));
+        const QString tag = at < 0 ? QString() : ch2.mid(at, ch2.indexOf(QLatin1Char('>'), at) - at + 1);
+        const qreal em = QRegularExpression(QStringLiteral("width:([0-9.]+)em;height:auto;")).match(tag).captured(1).toDouble();
+        check(qAbs(em - Equation::parse(kLift, 12).size().width() / 12.0) < 0.02, "Q sized in em, like its text", tag);
+        check(tag.contains(QLatin1String("alt=\"L = \\frac{1}{2} \\rho v^2 S C_L \\quad \\text{&quot;if&quot; } \\alpha &lt; \\alpha_s\"")),
+              "Q the LaTeX is the alt text", tag);
+        QProcess unzip;
+        unzip.start(QStringLiteral("unzip"), {QStringLiteral("-p"), epub, QStringLiteral("OEBPS/images/c2-2.png")});
+        unzip.waitForFinished(15000);
+        const QImage img = QImage::fromData(unzip.readAllStandardOutput());
+        check(!img.isNull() && !img.hasAlphaChannel() && img.pixel(0, 0) == qRgb(255, 255, 255), "Q on white, readable on a dark page");
+        check(ch2.contains(QLatin1String("<img src=\"images/c2-1.png\" alt=\"\"/>")), "Q other pictures as before");
+    }
     const QString nav = member(epub, QStringLiteral("OEBPS/nav.xhtml"));
     check(nav.contains(QLatin1String("epub:type=\"toc\"")) && nav.contains(QLatin1String("1. Harbor"))
               && nav.contains(QLatin1String("ch01.xhtml#s1\">Morning")) && nav.contains(QLatin1String("ch01.xhtml#s2\">At night")) && !nav.contains(QLatin1String("01 Harbor")),

@@ -511,9 +511,11 @@ if(ZWRITER_BUILD_TESTS)
     src/StyleFonts.cpp
     src/Alignment.cpp
     src/PrintLayout.cpp
+    src/EquationObjects.cpp
+    src/EquationObjects.hpp
   )
   target_include_directories(book_export_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_link_libraries(book_export_test PRIVATE Qt6::Widgets Qt6::PrintSupport)
+  target_link_libraries(book_export_test PRIVATE Qt6::Widgets Qt6::PrintSupport zwriter_equation)
   add_test(NAME book_export COMMAND book_export_test)
   set_tests_properties(book_export PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
