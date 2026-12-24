@@ -16,6 +16,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QPainter>
+#include <QPalette>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -160,6 +161,59 @@ void testProportionalDensity()
     const int pages = PrintLayout::paintDocument(doc, &p, page, dpi, dpi, []() { return true; });
     check(pages >= 4 && pages <= 12, "H1b 60 paragraphs of prose paginate sensibly with the default font",
           QStringLiteral("%1 pages").arg(pages));
+}
+
+// H1c: paper is white whatever the desktop's colors. In Dark Mode the palette's
+// text is white, and text without a color of its own printed white on white.
+void testPrintInDarkMode()
+{
+    QTextDocument doc;
+    doc.setDefaultFont(body12());
+    QTextCursor c(&doc);
+    c.insertText(QStringLiteral("Body text"));
+    c.insertBlock();
+    QTextCharFormat red;
+    red.setForeground(Qt::red);
+    c.insertText(QStringLiteral("Red text"), red);
+    c.insertBlock(QTextBlockFormat(), QTextCharFormat());
+    c.insertText(QStringLiteral("Item"));
+    c.createList(QTextListFormat::ListDisc);
+    c.movePosition(QTextCursor::End);
+    c.insertTable(2, 2)->cellAt(0, 0).firstCursorPosition().insertText(QStringLiteral("Cell"));
+    c.movePosition(QTextCursor::End);
+    c.insertHtml(QStringLiteral("<hr><p>After the rule</p>"));
+    const auto render = [&doc](const QPalette &palette) {
+        const QPalette saved = QGuiApplication::palette();
+        QGuiApplication::setPalette(palette);
+        const qreal dpi = 96.0;
+        PrintLayout::Page page;
+        page.sheetMm = QSizeF(148, 210);
+        page.marginsMm = QMarginsF(20, 20, 20, 20);
+        QImage img(qRound(148 / 25.4 * dpi), qRound(210 / 25.4 * dpi), QImage::Format_RGB32);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        PrintLayout::paintDocument(doc, &p, page, dpi, dpi, []() { return true; });
+        p.end();
+        QGuiApplication::setPalette(saved);
+        return img;
+    };
+    const auto count = [](const QImage &img, auto matches) {
+        int n = 0;
+        for (int y = 0; y < img.height(); ++y) {
+            for (int x = 0; x < img.width(); ++x) {
+                n += matches(QColor(img.pixel(x, y))) ? 1 : 0;
+            }
+        }
+        return n;
+    };
+    const QImage light = render(QPalette(QColor(239, 239, 239), Qt::white));
+    const QImage dark = render(QPalette(QColor(50, 50, 50), QColor(30, 30, 30)));
+    // The first line only: table borders are dark either way.
+    const QImage body = dark.copy(0, 70, dark.width(), 24);
+    const int black = count(body, [](const QColor &x) { return x.lightness() < 60; });
+    check(black > 50, "H1c text prints black in Dark Mode", QString::number(black));
+    check(count(dark, [](const QColor &x) { return x.red() > 200 && x.green() < 60; }) > 20, "H1c colored text keeps its color");
+    check(light == dark, "H1c Dark Mode prints the same page as light mode");
 }
 
 // ---- H2 / L7 / M1 / M7 ---------------------------------------------------
@@ -514,6 +568,7 @@ int main(int argc, char **argv)
     }
     testPrintScale();
     testProportionalDensity();
+    testPrintInDarkMode();
     testOdtPackage(dir.path());
     testLegacyCourierDocument(dir.path());
     testRtf(dir.path());
