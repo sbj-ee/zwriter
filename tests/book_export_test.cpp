@@ -292,8 +292,10 @@ int main(int argc, char **argv)
               "K inline code is <code>, escaped, with its run of spaces");
         check(css.contains(QLatin1String("pre { font-family: monospace")) && css.contains(QLatin1String("white-space: pre-wrap")),
               "K the CSS keeps code monospace and its whitespace");
-        check(css.contains(QLatin1String("code { font-family: monospace; font-size: 0.95em; background: #eeeeee; white-space: pre-wrap; }")),
+        check(css.contains(QLatin1String("code { font-family: monospace; font-size: 0.95em; white-space: pre-wrap;")),
               "K inline code CSS uses white-space: pre-wrap so space runs do not collapse");
+        check(css.count(QLatin1String("background: #eeeeee; background: rgba(128, 128, 128, 0.13);")) == 2,
+              "K code and code blocks have a see-through shade, readable on a dark page");
         QXmlStreamReader xr(ch2);
         while (!xr.atEnd()) {
             xr.readNext();

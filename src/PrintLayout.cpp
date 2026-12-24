@@ -9,6 +9,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QBrush>
 #include <QPainter>
+#include <QPalette>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextLayout>
@@ -188,7 +189,13 @@ int paintDocument(const QTextDocument &src, QPainter *painter, const Page &page,
         const QRectF view(0, i * pageLayoutPx.height(), pageLayoutPx.width(), pageLayoutPx.height());
         painter->setClipRect(QRectF(QPointF(0, 0), sheetLayoutPx));
         painter->translate(metrics.shiftX, metrics.shiftY - view.top());
-        doc->drawContents(painter, view);
+        // Not drawContents(): that takes the desktop's text color, white in Dark
+        // Mode. The page is always black on white.
+        painter->setClipRect(view, Qt::IntersectClip);
+        QAbstractTextDocumentLayout::PaintContext ctx;
+        ctx.clip = view;
+        ctx.palette = QPalette(QColor(239, 239, 239), Qt::white);
+        doc->documentLayout()->draw(painter, ctx);
         painter->restore();
         if (overlay) {
             overlay(painter, sheetDevice, i + 1, pages);
