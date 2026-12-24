@@ -194,6 +194,9 @@ public:
     // Insert > Equation…: the editor window, then insertEquation().
     void showEquationDialog();
     bool insertEquation(const QString &latex, qreal pointSize);
+    // The same window for the equation at a document position (double click,
+    // Edit Equation… in its context menu, Insert > Equation… with it selected).
+    void editEquation(int position);
     // Help → zwriter Help (F1); public for tests.
     QAction *helpGuideAction() const { return m_helpGuideAction; }
     class HelpDialog *helpDialog() const;

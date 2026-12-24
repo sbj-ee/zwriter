@@ -411,6 +411,24 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME equation_dialog COMMAND equation_dialog_test)
   set_tests_properties(equation_dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # Equations in files: LaTeX and size through ODT, RTF and LibreOffice.
+  add_executable(equation_odt_test
+    tests/equation_odt_test.cpp
+    src/EquationObjects.cpp
+    src/EquationObjects.hpp
+    src/DocumentIo.cpp
+    src/Annotations.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/Scripts.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+  )
+  target_include_directories(equation_odt_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(equation_odt_test PRIVATE Qt6::Gui zwriter_equation)
+  add_test(NAME equation_odt COMMAND equation_odt_test)
+  set_tests_properties(equation_odt PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   # Images in documents: ODT pictures round trip, LibreOffice-shaped frames.
   add_executable(images_test
     tests/images_test.cpp

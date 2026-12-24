@@ -278,7 +278,9 @@ void PageTextEdit::insertMimeContents(const QMimeData *source)
     edit.endEditBlock();
     QTextCursor c = textCursor();
     c.beginEditBlock(); // the paste and its list spacing: one undo step
+    const int start = c.selectionStart();
     c.insertFragment(QTextDocumentFragment(&tmp));
+    Images::adoptEquations(document(), start, c.position(), false); // HTML has only the picture
     setTextCursor(c);
     ParagraphStyles::syncListItemSpacing(document()); // list item spacing (1.31.1)
     c.endEditBlock();
@@ -985,6 +987,11 @@ void PageTextEdit::mouseReleaseEvent(QMouseEvent *event)
 
 void PageTextEdit::mouseDoubleClickEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton && m_doubleClickHandler
+        && m_doubleClickHandler(toDocument(event->position().toPoint()))) {
+        event->accept();
+        return;
+    }
     if (!isZoomed()) {
         QTextEdit::mouseDoubleClickEvent(event);
         return;

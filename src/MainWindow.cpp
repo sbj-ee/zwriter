@@ -430,6 +430,15 @@ MainWindow::MainWindow(QWidget *parent)
         return m_spellChecker && m_spellChecker->isEnabled() && m_spellChecker->isAvailable()
             && !m_spellChecker->isCorrect(word);
     });
+    m_editor->setDoubleClickHandler([this](const QPoint &docPos) {
+        const int pos = m_markdownMode ? -1 : imagePositionAt(docPos);
+        if (pos < 0 || Equations::latexOf(Images::formatAt(m_editor->document(), pos)).isEmpty()) {
+            return false;
+        }
+        // After this mouse event: the window runs its own event loop.
+        QTimer::singleShot(0, this, [this, pos] { editEquation(pos); });
+        return true;
+    });
     m_editor->setPlainImageHandler([this](const QByteArray &data) { return insertMarkdownPicture(data); });
     connect(m_editor, &PageTextEdit::imageNote, this,
             [this](const QString &msg) { statusBar()->showMessage(msg, 5000); });
@@ -2661,6 +2670,11 @@ void MainWindow::showEditorContextMenu(const QPoint &pos)
         connect(props, &QAction::triggered, this, [this, imagePos]() { showImageProperties(imagePos); });
         QAction *first = menu->actions().isEmpty() ? nullptr : menu->actions().constFirst();
         menu->insertAction(first, props);
+        if (!Equations::latexOf(Images::formatAt(m_editor->document(), imagePos)).isEmpty()) {
+            QAction *edit = new QAction(QStringLiteral("Edit Equation…"), menu);
+            connect(edit, &QAction::triggered, this, [this, imagePos]() { editEquation(imagePos); });
+            menu->insertAction(props, edit);
+        }
         QAction *caption = new QAction(QStringLiteral("Add Caption"), menu);
         connect(caption, &QAction::triggered, this, [this, imagePos]() { addCaption(imagePos); });
         menu->insertAction(first, caption);
@@ -2769,6 +2783,12 @@ void MainWindow::showEquationDialog()
     if (!m_editor) {
         return;
     }
+    const QTextCursor selection = m_editor->textCursor();
+    if (!m_markdownMode && selection.selectionEnd() - selection.selectionStart() == 1
+        && !Equations::latexOf(Images::formatAt(m_editor->document(), selection.selectionStart())).isEmpty()) {
+        editEquation(selection.selectionStart());
+        return;
+    }
     EquationDialog dlg(Theme::colors(m_themeId), this);
     dlg.setSizeVisible(!m_markdownMode);
     qreal pt = m_editor->textCursor().charFormat().fontPointSize();
@@ -2779,6 +2799,32 @@ void MainWindow::showEquationDialog()
     if (dlg.exec() == QDialog::Accepted) {
         insertEquation(dlg.latex(), dlg.pointSize());
     }
+}
+
+void MainWindow::editEquation(int position)
+{
+    QTextDocument *doc = m_editor->document();
+    const QTextCharFormat f = Images::formatAt(doc, position);
+    const QString latex = Equations::latexOf(f);
+    if (latex.isEmpty()) {
+        return;
+    }
+    const qreal pt = f.doubleProperty(Equations::PointSizeProperty);
+    EquationDialog dlg(Theme::colors(m_themeId), this);
+    dlg.setEditing();
+    dlg.setPointSize(pt);
+    dlg.setLatex(latex);
+    if (dlg.exec() != QDialog::Accepted || (dlg.latex() == latex && qFuzzyCompare(dlg.pointSize(), pt))) {
+        return;
+    }
+    if (!Equations::replaceAt(doc, position, dlg.latex(), dlg.pointSize())) {
+        statusBar()->showMessage(QStringLiteral("The equation could not be changed."), 5000);
+        return;
+    }
+    QTextCursor c(doc);
+    c.setPosition(position + 1);
+    m_editor->setTextCursor(c);
+    m_editor->setFocus();
 }
 
 bool MainWindow::insertEquation(const QString &latex, qreal pointSize)

@@ -114,6 +114,10 @@ public:
         m_plainImageHandler = std::move(handler);
     }
 
+    // Called with the document position of a double click; true: handled (an
+    // equation opens in its editor), false: select the word as usual.
+    void setDoubleClickHandler(std::function<bool(const QPoint &)> handler) { m_doubleClickHandler = std::move(handler); }
+
     // Drag-to-resize table columns (1.16.0): a resize cursor over an inner
     // column border, a guide line while dragging, the new widths applied on
     // release as one undo step. Turns on mouse tracking.
@@ -201,6 +205,7 @@ private:
     qreal m_zoom = 1.0;
     bool m_adjustingBars = false;
     std::function<bool(const QByteArray &)> m_plainImageHandler;
+    std::function<bool(const QPoint &)> m_doubleClickHandler;
     // QTextEdit's own caret blink state is private, so zoomed painting runs
     // its own blink.
     QTimer *m_blinkTimer = nullptr;

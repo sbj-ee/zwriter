@@ -78,6 +78,8 @@ public:
     QString latex() const; // normalized
     void setPointSize(qreal pt);
     qreal pointSize() const;
+    // Changing an equation that is in the document, rather than adding one.
+    void setEditing();
     // A Markdown document stores only the LaTeX, so there is no size to choose.
     void setSizeVisible(bool visible);
 
@@ -102,4 +104,5 @@ private:
     QDoubleSpinBox *m_size = nullptr;
     QPushButton *m_insert = nullptr;
     QString m_initial;
+    bool m_editing = false;
 };

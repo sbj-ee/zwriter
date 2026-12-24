@@ -613,6 +613,15 @@ void EquationDialog::setPointSize(qreal pt) { m_size->setValue(pt); }
 
 qreal EquationDialog::pointSize() const { return m_size->value(); }
 
+void EquationDialog::setEditing()
+{
+    m_editing = true;
+    setWindowTitle(QStringLiteral("Edit Equation"));
+    m_insert->setText(QStringLiteral("&Update"));
+    m_insert->setToolTip(QStringLiteral("Change the equation in the document (%1)")
+                             .arg(QKeySequence(Qt::CTRL | Qt::Key_Return).toString(QKeySequence::NativeText)));
+}
+
 void EquationDialog::setSizeVisible(bool visible)
 {
     m_sizeLabel->setVisible(visible);
@@ -640,9 +649,11 @@ void EquationDialog::accept()
 
 void EquationDialog::reject()
 {
-    if (latex() != m_initial && !latex().isEmpty()) {
+    if (latex() != m_initial && (m_editing || !latex().isEmpty())) {
         const auto answer = QMessageBox::question(this, QStringLiteral("Equation"),
-                                                  QStringLiteral("Close without inserting this equation?"),
+                                                  m_editing
+                                                      ? QStringLiteral("Discard your changes to this equation?")
+                                                      : QStringLiteral("Close without inserting this equation?"),
                                                   QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
         if (answer != QMessageBox::Discard) {
             return;

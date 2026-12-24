@@ -8,9 +8,11 @@
 #include <QString>
 #include <QStringView>
 #include <QSize>
+#include <QSizeF>
 #include <QTextCursor>
 #include <QTextImageFormat>
 
+class QImage;
 class QTextDocument;
 
 // Images in documents. An image is a QTextImageFormat in the text whose name is
@@ -28,6 +30,27 @@ QString addImageData(QTextDocument *doc, const QByteArray &data, const QString &
 // Every image in the document, in document order.
 QList<QTextImageFormat> imageFormats(const QTextDocument *doc);
 bool hasImages(const QTextDocument *doc);
+
+// An equation (src/EquationObjects.hpp) is a PNG that carries its LaTeX in text
+// fields of its own, so the source survives wherever the picture does: ODT, RTF,
+// recovery copies, the clipboard, other programs that keep the file as it is.
+struct EquationSource {
+    QString latex; // empty: not an equation
+    qreal pointSize = 0.0;
+    QSizeF sizePt; // as laid out, before any resizing by the user
+};
+void setEquationSource(QImage *image, const EquationSource &source);
+EquationSource equationSource(const QTextDocument *doc, const QString &name);
+
+// The same on the picture's format in the document.
+constexpr int LatexProperty = QTextFormat::UserProperty + 0x5F01;     // QString
+constexpr int PointSizeProperty = QTextFormat::UserProperty + 0x5F02; // qreal
+
+// Marks the equations among the pictures in [from, to) (to < 0: the end) from
+// their PNGs, and undoes the rounding of their size to whole px. fromFile: the
+// sizes are at 96 px per inch; text, and so equations, is laid out at
+// PrintLayout::layoutDpi().
+void adoptEquations(QTextDocument *doc, int from, int to, bool fromFile);
 
 // Whether a save in this format keeps images: ODT and RTF embed them,
 // Markdown copies them into <name>.assets/; only TXT can't (the window asks).

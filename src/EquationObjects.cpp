@@ -1,6 +1,5 @@
 #include "EquationObjects.hpp"
 
-#include "Images.hpp"
 #include "PrintLayout.hpp"
 
 #include <QAbstractTextDocumentLayout>
@@ -44,34 +43,49 @@ QString normalized(const QString &source)
     return s;
 }
 
-bool insertDisplay(QTextCursor &cursor, const QString &latex, qreal pointSize)
+// The picture as a document resource and its format, at its natural size. An
+// invalid format if the LaTeX has a mistake.
+static QTextImageFormat makePicture(QTextDocument *doc, const QString &latex, qreal pointSize)
 {
-    QTextDocument *doc = cursor.document();
     const Equation eq = Equation::parse(latex, pointSize);
     if (!doc || !eq.isValid()) {
-        return false;
+        return QTextImageFormat();
     }
+    QImage image = eq.toImage(kPictureDpi);
+    Images::setEquationSource(&image, {latex, pointSize, eq.size()});
     QByteArray png;
     QBuffer buffer(&png);
     buffer.open(QIODevice::WriteOnly);
-    if (!eq.toImage(kPictureDpi).save(&buffer, "PNG")) {
-        return false;
+    if (!image.save(&buffer, "PNG")) {
+        return QTextImageFormat();
     }
     const QString name = Images::addImageData(doc, png, QStringLiteral("png"));
-    if (name.isEmpty()) {
-        return false;
-    }
-    QSizeF size = eq.size() * PrintLayout::layoutDpi() / 72.0;
-    const qreal column = Images::columnWidth(doc);
-    if (size.width() > column) {
-        size *= column / size.width();
-    }
+    const QSizeF size = eq.size() * PrintLayout::layoutDpi() / 72.0;
     QTextImageFormat f;
     f.setName(name);
     f.setWidth(size.width());
     f.setHeight(size.height());
     f.setProperty(LatexProperty, latex);
     f.setProperty(PointSizeProperty, pointSize);
+    return f;
+}
+
+static void fitWidth(QTextImageFormat *f, qreal width)
+{
+    if (f->width() > width) {
+        f->setHeight(f->height() * width / f->width());
+        f->setWidth(width);
+    }
+}
+
+bool insertDisplay(QTextCursor &cursor, const QString &latex, qreal pointSize)
+{
+    QTextDocument *doc = cursor.document();
+    QTextImageFormat f = makePicture(doc, latex, pointSize);
+    if (f.name().isEmpty()) {
+        return false;
+    }
+    fitWidth(&f, Images::columnWidth(doc));
 
     cursor.setPosition(cursor.selectionEnd());
     const QTextBlockFormat textBlock = cursor.blockFormat();
@@ -93,6 +107,39 @@ bool insertDisplay(QTextCursor &cursor, const QString &latex, qreal pointSize)
     // a paragraph's end the text goes on in an existing next one.
     cursor.insertBlock(textBlock, textChar);
     cursor.endEditBlock();
+    return true;
+}
+
+bool replaceAt(QTextDocument *doc, int position, const QString &latex, qreal pointSize)
+{
+    QTextCursor c = Images::imageAt(doc, position);
+    if (c.isNull() || latexOf(c.charFormat()).isEmpty()) {
+        return false;
+    }
+    const QTextImageFormat old = c.charFormat().toImageFormat();
+    QTextImageFormat f = makePicture(doc, latex, pointSize);
+    if (f.name().isEmpty()) {
+        return false;
+    }
+    const qreal column = Images::columnWidth(doc);
+    const Equation before = Equation::parse(latexOf(old), old.doubleProperty(PointSizeProperty));
+    const qreal natural = before.size().width() * PrintLayout::layoutDpi() / 72.0;
+    // An equation that was only shrunk to fit the column starts afresh.
+    if (before.isValid() && natural > 0 && old.width() > 0 && qAbs(old.width() - qMin(natural, column)) > 1.0) {
+        const qreal scale = old.width() / natural;
+        f.setWidth(f.width() * scale);
+        f.setHeight(f.height() * scale);
+    }
+    fitWidth(&f, column);
+    c.beginEditBlock();
+    Images::applyImage(c, f.name(), f.width(), f.height(), Images::wrapAt(doc, position));
+    QTextImageFormat exact; // applyImage() rounds the size and keeps the old LaTeX
+    exact.setWidth(f.width());
+    exact.setHeight(f.height());
+    exact.setProperty(LatexProperty, latex);
+    exact.setProperty(PointSizeProperty, pointSize);
+    c.mergeCharFormat(exact);
+    c.endEditBlock();
     return true;
 }
 

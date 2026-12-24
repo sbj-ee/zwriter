@@ -3106,6 +3106,55 @@ void testEquation()
     check(saved.size() == 1 && qAbs(saved.constFirst().width() - pictures.constFirst().width()) < 1.0
               && qAbs(saved.constFirst().height() - pictures.constFirst().height()) < 1.0,
           "Q the saved picture has the same size");
+
+    // Reopened, the equation can still be edited: double click, change, Update.
+    const auto equation = [&] { return Images::imageFormats(ed->document()).value(0); };
+    const auto drive = [&](const QString &newLatex, const QString &expected) {
+        QTimer::singleShot(50, &w, [&, newLatex, expected] {
+            auto *dlg = qobject_cast<EquationDialog *>(QApplication::activeModalWidget());
+            check(dlg && dlg->latex() == expected, "Q the window opens with the LaTeX", dlg ? dlg->latex() : QString());
+            if (dlg) {
+                dlg->edit()->setPlainText(newLatex);
+                dlg->accept();
+                if (dlg->isVisible()) {
+                    dlg->done(QDialog::Rejected);
+                }
+            }
+        });
+    };
+    check(w.openPathForTest(odt) && Equations::latexOf(equation()) == latex, "Q reopened: still an equation");
+    QApplication::processEvents();
+    const QString text = ed->toPlainText();
+    QTextCursor at(ed->document());
+    at.setPosition(int(text.indexOf(QChar(0xFFFC))));
+    const QPoint click = ed->cursorRect(at).center() + QPoint(int(equation().width() / 2), 0);
+    drive(QStringLiteral("y = \\sqrt{2}"), latex);
+    QTest::mouseDClick(ed->viewport(), Qt::LeftButton, Qt::NoModifier, click);
+    QTest::qWait(250);
+    check(Equations::latexOf(equation()) == QStringLiteral("y = \\sqrt{2}") && ed->toPlainText() == text, "Q double click edits it in place");
+    ed->undo();
+    check(Equations::latexOf(equation()) == latex && ed->toPlainText() == text, "Q one undo step", ed->toPlainText());
+
+    // Selected, Insert > Equation… edits it too; no change leaves no undo step.
+    at.setPosition(int(text.indexOf(QChar(0xFFFC))));
+    at.setPosition(at.position() + 1, QTextCursor::KeepAnchor);
+    ed->setTextCursor(at);
+    const int steps = ed->document()->availableUndoSteps();
+    drive(latex, latex);
+    w.equationAction()->trigger();
+    check(ed->document()->availableUndoSteps() == steps && Images::imageFormats(ed->document()).size() == 1, "Q Update without a change does nothing");
+
+    // Cut and paste keeps it an equation; a double click on a word still selects it.
+    ed->setTextCursor(at);
+    ed->cut();
+    check(Images::imageFormats(ed->document()).isEmpty(), "Q cut");
+    ed->paste();
+    check(Equations::latexOf(equation()) == latex && qAbs(equation().width() - pictures.constFirst().width()) < 0.01,
+          "Q pasted: still an equation, same size");
+    at.setPosition(0);
+    QTest::mouseDClick(ed->viewport(), Qt::LeftButton, Qt::NoModifier, ed->cursorRect(at).center() + QPoint(8, 0));
+    QTest::qWait(50);
+    check(ed->textCursor().selectedText() == QStringLiteral("Before"), "Q double click on a word selects it", ed->textCursor().selectedText());
     QMetaObject::invokeMethod(&w, "setThemePaper");
     check(inkSeen(QStringLiteral("paper")) > 20, "Q readable on the paper theme");
 }

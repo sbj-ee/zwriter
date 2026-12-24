@@ -1,9 +1,10 @@
 #pragma once
 // Equations in the document. An equation is a picture (src/Images.hpp) whose
-// format also holds its LaTeX. The picture is what gets saved, printed and
+// format, and whose PNG, also hold its LaTeX. The picture is what gets saved, printed and
 // exported: black on transparent. On screen EquationPainter draws from the
 // LaTeX instead, sharp at any zoom and in the theme's text colour.
 #include "Equation.hpp"
+#include "Images.hpp"
 
 #include <QColor>
 #include <QHash>
@@ -18,8 +19,8 @@ class QTextDocument;
 
 namespace Equations {
 
-constexpr int LatexProperty = QTextFormat::UserProperty + 0x5F01;     // QString
-constexpr int PointSizeProperty = QTextFormat::UserProperty + 0x5F02; // qreal, as laid out
+using Images::LatexProperty;
+using Images::PointSizeProperty;
 
 // The LaTeX of an equation's picture; empty for any other format.
 inline QString latexOf(const QTextFormat &format) { return format.stringProperty(LatexProperty); }
@@ -32,6 +33,10 @@ QString normalized(const QString &source);
 // the caret in the paragraph after it. Selected text is kept: the equation goes
 // after it. False, with the document unchanged, if the LaTeX has a mistake.
 bool insertDisplay(QTextCursor &cursor, const QString &latex, qreal pointSize);
+
+// Changes the equation at `position`, as one undo step. It keeps its wrap, and
+// its scale if the user has resized it. False if there is none, or on a mistake.
+bool replaceAt(QTextDocument *doc, int position, const QString &latex, qreal pointSize);
 
 // For a Markdown document: $$…$$ as a paragraph of its own.
 void insertMarkdown(QTextCursor &cursor, const QString &latex);

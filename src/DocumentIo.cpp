@@ -1,6 +1,7 @@
 #include "DocumentIo.hpp"
 #include "Annotations.hpp"
 #include "Images.hpp"
+#include "PrintLayout.hpp"
 #include "ParagraphStyles.hpp"
 #include "Scripts.hpp"
 #include "StyleFonts.hpp"
@@ -642,8 +643,12 @@ QString rtfPicture(const QTextDocument *doc, const QTextImageFormat &f)
         buf.open(QIODevice::WriteOnly);
         img.save(&buf, "PNG");
     }
-    const qreal w = f.width() > 0 ? f.width() : img.width();
-    const qreal h = f.height() > 0 ? f.height() : img.height();
+    qreal w = f.width() > 0 ? f.width() : img.width();
+    qreal h = f.height() > 0 ? f.height() : img.height();
+    if (f.width() > 0 && !Images::equationSource(doc, f.name()).latex.isEmpty()) {
+        w *= 96.0 / PrintLayout::layoutDpi(); // sized like text, see patchFrames()
+        h *= 96.0 / PrintLayout::layoutDpi();
+    }
     QString out = QStringLiteral("{\\pict%1\\picw%2\\pich%3\\picwgoal%4\\pichgoal%5\n")
                       .arg(jpeg ? QStringLiteral("\\jpegblip") : QStringLiteral("\\pngblip"))
                       .arg(img.width())
@@ -2407,6 +2412,7 @@ bool loadOdt(QTextDocument *doc, const QString &path, QString *error)
     markCodeSpans(doc);
     Scripts::adoptHtmlMarkers(doc); // nested sub/superscripts (1.31.0)
     ParagraphStyles::syncListItemSpacing(doc); // list item spacing (1.31.1)
+    Images::adoptEquations(doc, 0, -1, true);
     // The clean-up above is part of loading, not an edit: nothing to undo.
     doc->clearUndoRedoStacks();
     doc->setModified(false);
@@ -2669,16 +2675,38 @@ void patchTableStyles(OdfXml::Node &root)
 // becomes a char-anchored frame with a graphic style that puts it at the left
 // or right of the paragraph with text running past it (LibreOffice's
 // "Wrap: Page/Optimal" look).
-bool patchFrames(OdfXml::Node &root, const QList<Images::Wrap> &wraps)
+//
+// An equation also gets its LaTeX as the frame's description (what a screen
+// reader says; zwriter reads it back from the PNG) and its true size: Qt takes
+// document px for 1/96 inch, but equations are sized like text, at layoutDpi().
+struct FrameInfo {
+    Images::Wrap wrap = Images::Wrap::Inline;
+    QString latex;
+    QSizeF equationPt;
+};
+bool patchFrames(OdfXml::Node &root, const QList<FrameInfo> &frames)
 {
+    bool anyFloat = false;
     int index = 0;
     OdfXml::forEachElement(root, [&](OdfXml::Node &n) {
         if (!n.isElement(QStringLiteral("draw:frame"))) {
             return;
         }
-        const Images::Wrap w = index < wraps.size() ? wraps.at(index) : Images::Wrap::Inline;
+        const FrameInfo info = frames.value(index);
+        const Images::Wrap w = info.wrap;
         ++index;
+        if (!info.latex.isEmpty()) {
+            n.setAttribute(QStringLiteral("svg:width"), QStringLiteral("%1pt").arg(info.equationPt.width(), 0, 'f', 3));
+            n.setAttribute(QStringLiteral("svg:height"), QStringLiteral("%1pt").arg(info.equationPt.height(), 0, 'f', 3));
+            for (const auto &[tag, text] : {std::pair(QStringLiteral("svg:title"), QStringLiteral("Equation")),
+                                            std::pair(QStringLiteral("svg:desc"), info.latex)}) {
+                OdfXml::Node e = OdfXml::Node::element(tag);
+                e.children.push_back(OdfXml::Node::textNode(text));
+                n.children.push_back(e);
+            }
+        }
         if (w != Images::Wrap::Inline) {
+            anyFloat = true;
             n.removeAttribute(QStringLiteral("text:anchor-type"));
             n.removeAttribute(QStringLiteral("draw:style-name"));
             n.attributes.prepend({QStringLiteral("text:anchor-type"), QStringLiteral("char")});
@@ -2686,6 +2714,9 @@ bool patchFrames(OdfXml::Node &root, const QList<Images::Wrap> &wraps)
                                   w == Images::Wrap::Left ? QStringLiteral("zwImageLeft") : QStringLiteral("zwImageRight")});
         }
     });
+    if (!anyFloat) {
+        return true;
+    }
     const QString styles = QStringLiteral(
         "<style:style style:name=\"zwImageLeft\" style:family=\"graphic\">"
         "<style:graphic-properties style:wrap=\"right\" style:number-wrapped-paragraphs=\"no-limit\" "
@@ -2918,15 +2949,21 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
     }
     // Wrap (float) of every image, in document order = the order Qt writes
     // the draw:frame elements.
-    QList<Images::Wrap> frameWraps;
-    bool anyFloat = false;
+    QList<FrameInfo> frames;
+    bool patchPictures = false;
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
         for (auto it = b.begin(); !it.atEnd(); ++it) {
             const QTextCharFormat f = it.fragment().charFormat();
             if (f.isImageFormat()) {
                 for (int k = 0; k < it.fragment().length(); ++k) {
-                    frameWraps << Images::wrapOf(doc, f);
-                    anyFloat = anyFloat || frameWraps.last() != Images::Wrap::Inline;
+                    const QTextImageFormat img = f.toImageFormat();
+                    FrameInfo info{Images::wrapOf(doc, f), Images::equationSource(doc, img.name()).latex, QSizeF()};
+                    info.equationPt = QSizeF(img.width(), img.height()) * 72.0 / PrintLayout::layoutDpi();
+                    if (info.equationPt.isEmpty()) {
+                        info.latex.clear(); // a picture without a size: leave it to Qt
+                    }
+                    patchPictures = patchPictures || info.wrap != Images::Wrap::Inline || !info.latex.isEmpty();
+                    frames << info;
                 }
             }
         }
@@ -2991,7 +3028,7 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
             it = it.value().isEmpty() || conflicting.contains(it.key()) ? scriptPositions.erase(it) : std::next(it);
         }
     }
-    if (headingStyles.isEmpty() && tables.isEmpty() && textStyleFamilies.isEmpty() && !anyFloat
+    if (headingStyles.isEmpty() && tables.isEmpty() && textStyleFamilies.isEmpty() && !patchPictures
         && namedStyles.isEmpty() && codeSpanStyles.isEmpty() && !anyLineHeight && !anyToc && !anyAnn
         && scriptPositions.isEmpty()) {
         return true;
@@ -3021,8 +3058,8 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
             return fail(QStringLiteral("could not write the table columns"));
         }
     }
-    if (anyFloat && !patchFrames(root, frameWraps)) {
-        return fail(QStringLiteral("could not write the picture wraps"));
+    if (patchPictures && !patchFrames(root, frames)) {
+        return fail(QStringLiteral("could not write the picture frames"));
     }
     if (!textStyleFamilies.isEmpty()) {
         OdfXml::forEachElement(root, [&](OdfXml::Node &n) {
@@ -3202,10 +3239,11 @@ void spellOutDefaultFamilies(QTextDocument *doc, const QFont &defaultFont)
     edit.endEditBlock();
 }
 
-// Qt's ODF writer re-encodes every picture as PNG. Put JPEG originals back
+// Qt's ODF writer re-encodes every picture as PNG. Put equations' own PNGs back
+// (they hold the LaTeX), and JPEG originals
 // (photos would grow several times over and lose nothing by staying JPEG):
 // the frame's draw:name is the image resource name, so map frame -> member.
-bool restoreJpegPictures(QTextDocument *doc, ZipPackage::Package &pkg, QString *error)
+bool restoreOriginalPictures(QTextDocument *doc, ZipPackage::Package &pkg, QString *error)
 {
     auto fail = [&](const QString &msg) {
         if (error) {
@@ -3218,7 +3256,7 @@ bool restoreJpegPictures(QTextDocument *doc, ZipPackage::Package &pkg, QString *
     if (!found) {
         return fail(QStringLiteral("the package has no content.xml"));
     }
-    QHash<QString, QByteArray> jpegs; // member -> original bytes
+    QHash<QString, QByteArray> originals; // member -> original bytes
     QXmlStreamReader r(content);
     QString frameName;
     while (!r.atEnd()) {
@@ -3230,8 +3268,9 @@ bool restoreJpegPictures(QTextDocument *doc, ZipPackage::Package &pkg, QString *
         } else if (r.name() == QLatin1String("image") && !frameName.isEmpty()) {
             const QString href = r.attributes().value(QStringLiteral("xlink:href")).toString();
             const QByteArray data = doc->resource(QTextDocument::ImageResource, QUrl(frameName)).toByteArray();
-            if (data.startsWith("\xFF\xD8\xFF") && !href.isEmpty()) {
-                jpegs.insert(href, data);
+            if (!href.isEmpty()
+                && (data.startsWith("\xFF\xD8\xFF") || !Images::equationSource(doc, frameName).latex.isEmpty())) {
+                originals.insert(href, data);
             }
             frameName.clear();
         }
@@ -3239,7 +3278,7 @@ bool restoreJpegPictures(QTextDocument *doc, ZipPackage::Package &pkg, QString *
     if (r.hasError()) {
         return fail(QStringLiteral("could not parse content.xml for pictures"));
     }
-    if (jpegs.isEmpty()) {
+    if (originals.isEmpty()) {
         return true;
     }
     const QByteArray manifestXml = pkg.member(QStringLiteral("META-INF/manifest.xml"), &found);
@@ -3247,12 +3286,12 @@ bool restoreJpegPictures(QTextDocument *doc, ZipPackage::Package &pkg, QString *
     if (!found || !OdfXml::parse(manifestXml, &manifest)) {
         return fail(QStringLiteral("pictures: the package has no readable manifest"));
     }
-    for (auto it = jpegs.cbegin(); it != jpegs.cend(); ++it) {
+    for (auto it = originals.cbegin(); it != originals.cend(); ++it) {
         pkg.setMember(it.key(), it.value());
     }
     for (OdfXml::Node &e : manifest.children) {
         if (e.isElement(QStringLiteral("manifest:file-entry"))
-            && jpegs.contains(e.attribute(QStringLiteral("manifest:full-path")))
+            && originals.value(e.attribute(QStringLiteral("manifest:full-path"))).startsWith("\xFF\xD8\xFF")
             && e.attribute(QStringLiteral("manifest:media-type")) == QLatin1String("image/png")) {
             e.setAttribute(QStringLiteral("manifest:media-type"), QStringLiteral("image/jpeg"));
         }
@@ -3564,6 +3603,7 @@ bool load(QTextDocument *doc, const QString &path, QString *error)
         normaliseImportedBlocks(doc);
         Scripts::adoptHtmlMarkers(doc); // nested sub/superscripts (1.31.0)
         ParagraphStyles::syncListItemSpacing(doc); // list item spacing (1.31.1)
+        Images::adoptEquations(doc, 0, -1, true);
         doc->clearUndoRedoStacks();
         doc->setModified(false);
         return true;
@@ -3630,7 +3670,7 @@ bool writeFormat(QTextDocument *doc, const QString &path, Format format, QString
             return fail(QStringLiteral("Could not finish the ODT (%1)").arg(headingError));
         }
         QString pictureError;
-        if (!restoreJpegPictures(copy.get(), pkg, &pictureError)) {
+        if (!restoreOriginalPictures(copy.get(), pkg, &pictureError)) {
             return fail(QStringLiteral("Could not finish the ODT (%1)").arg(pictureError));
         }
         if (!pkg.write(path, &zipError)) {
