@@ -215,7 +215,11 @@ public:
     QComboBox *zoomCombo() const { return m_zoomCombo; }
     int viewZoomPercent() const { return m_viewZoomPercent; }
     void setViewZoomPercent(int percent);
-    bool saveToPathForTest(const QString &path) { return saveToPath(path, DocumentIo::Format::Odt); }
+    bool saveToPathForTest(const QString &path) // the format by the extension, else ODT
+    {
+        const DocumentIo::Format f = DocumentIo::formatFromPath(path);
+        return saveToPath(path, f == DocumentIo::Format::Unknown ? DocumentIo::Format::Odt : f);
+    }
     // File → Export as PDF without the dialog (also used by tests).
     bool exportPdfTo(const QString &path);
     // Whole book (1.10.0), without the dialogs (also used by tests). Print

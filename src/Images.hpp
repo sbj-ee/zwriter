@@ -115,8 +115,12 @@ QString markdownImageLink(const QString &relativePath, const QString &alt = QStr
 // Markdown text no longer links to. Paths relative to the .md file, sorted.
 QStringList unreferencedMarkdownAssets(const QString &markdownPath, const QString &text);
 
+// An equation's LaTeX as display math: $$…$$, over several lines if it has them.
+QString markdownEquation(const QString &latex);
+
 // A rich document saved as Markdown: a copy of `doc` in which every picture
-// was copied into "<name>.assets/" and replaced by its ![alt](link). The
+// was copied into "<name>.assets/" and replaced by its ![alt](link). An equation
+// becomes its LaTeX instead: $$…$$ in a paragraph of its own, $…$ in a line of text. The
 // caller owns the copy. *message collects problems (pictures that failed).
 QTextDocument *withPicturesAsMarkdownLinks(const QTextDocument *doc, const QString &markdownPath,
                                            QString *message);

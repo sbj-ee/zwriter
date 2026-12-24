@@ -38,6 +38,11 @@ bool insertDisplay(QTextCursor &cursor, const QString &latex, qreal pointSize);
 // its scale if the user has resized it. False if there is none, or on a mistake.
 bool replaceAt(QTextDocument *doc, int position, const QString &latex, qreal pointSize);
 
+// Puts the equation in place of the selection, which is one or more whole
+// paragraphs; they become one, centred unless it is a list item. False, with
+// nothing changed, on a mistake. maxWidth: 0 for no limit.
+bool replaceWithDisplay(QTextCursor &selection, const QString &latex, qreal pointSize, qreal maxWidth);
+
 // For a Markdown document: $$…$$ as a paragraph of its own.
 void insertMarkdown(QTextCursor &cursor, const QString &latex);
 

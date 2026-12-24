@@ -143,13 +143,34 @@ bool replaceAt(QTextDocument *doc, int position, const QString &latex, qreal poi
     return true;
 }
 
+bool replaceWithDisplay(QTextCursor &selection, const QString &latex, qreal pointSize, qreal maxWidth)
+{
+    QTextImageFormat f = makePicture(selection.document(), latex, pointSize);
+    if (f.name().isEmpty()) {
+        return false;
+    }
+    if (maxWidth > 0) {
+        fitWidth(&f, maxWidth);
+    }
+    selection.beginEditBlock();
+    selection.removeSelectedText();
+    if (!selection.currentList()) {
+        QTextBlockFormat centred;
+        centred.setAlignment(Qt::AlignHCenter);
+        selection.mergeBlockFormat(centred);
+    }
+    selection.insertImage(f);
+    selection.endEditBlock();
+    return true;
+}
+
 void insertMarkdown(QTextCursor &cursor, const QString &latex)
 {
     cursor.setPosition(cursor.selectionEnd());
     const QTextBlock block = cursor.block();
     const QString before = block.text().left(cursor.positionInBlock()).trimmed();
     const QString after = block.text().mid(cursor.positionInBlock()).trimmed();
-    QString text = QStringLiteral("$$%1$$").arg(latex);
+    QString text = Images::markdownEquation(latex);
     if (!before.isEmpty()) {
         text.prepend(QStringLiteral("\n\n"));
     }

@@ -333,6 +333,21 @@ int main(int argc, char **argv)
         check(!img.isNull() && !img.hasAlphaChannel() && img.pixel(0, 0) == qRgb(255, 255, 255), "Q on white, readable on a dark page");
         check(ch2.contains(QLatin1String("<img src=\"images/c2-1.png\" alt=\"\"/>")), "Q other pictures as before");
     }
+    {
+        // Q: $$…$$ in a Markdown chapter is an equation in the book.
+        const QString folder = tmp.path() + QStringLiteral("/Math");
+        write(folder + QStringLiteral("/01 Math.md"), "# Math\n\nIt costs $5.\n\n$$\n\\sin^2 x_1 +\n\\cos^2 x_1 = 1\n$$\n\nEnd.\n");
+        const BookManifest math = BookManifest::fromFolder(folder);
+        const QString file = tmp.path() + QStringLiteral("/math.epub");
+        check(BookExport::writeEpub(math, opt, file, &err), "Q EPUB of a Markdown chapter", err);
+        const QString ch1 = member(file, QStringLiteral("OEBPS/ch01.xhtml"));
+        check(ch1.contains(QLatin1String("alt=\"\\sin^2 x_1 + \\cos^2 x_1 = 1\"")) && ch1.contains(QLatin1String("It costs $5."))
+                  && !ch1.contains(QLatin1String("$$")),
+              "Q its equation is a picture", ch1.right(400));
+        const BookExport::Result joined = BookExport::build(math, opt, pageOf(layout), font);
+        const QList<QTextImageFormat> pictures = Images::imageFormats(joined.doc.get());
+        check(pictures.size() == 1 && !Equations::latexOf(pictures.constFirst()).isEmpty(), "Q also in the joined book (PDF, print)");
+    }
     const QString nav = member(epub, QStringLiteral("OEBPS/nav.xhtml"));
     check(nav.contains(QLatin1String("epub:type=\"toc\"")) && nav.contains(QLatin1String("1. Harbor"))
               && nav.contains(QLatin1String("ch01.xhtml#s1\">Morning")) && nav.contains(QLatin1String("ch01.xhtml#s2\">At night")) && !nav.contains(QLatin1String("01 Harbor")),

@@ -3157,6 +3157,17 @@ void testEquation()
     check(ed->textCursor().selectedText() == QStringLiteral("Before"), "Q double click on a word selects it", ed->textCursor().selectedText());
     QMetaObject::invokeMethod(&w, "setThemePaper");
     check(inkSeen(QStringLiteral("paper")) > 20, "Q readable on the paper theme");
+
+    // Saved as Markdown (reopens as text), then as ODT: an equation again.
+    const QString md = dir.filePath(QStringLiteral("eq.md"));
+    check(w.saveToPathForTest(md) && ed->toPlainText().contains(QStringLiteral("$$%1$$").arg(latex)), "Q Markdown has the LaTeX", ed->toPlainText());
+    const QString again = dir.filePath(QStringLiteral("again.odt"));
+    check(w.saveToPathForTest(again) && Equations::latexOf(equation()) == latex
+              && qAbs(equation().width() - pictures.constFirst().width()) < 0.01,
+          "Q back to ODT: an equation of the same size", ed->toPlainText());
+    const QString txt = dir.filePath(QStringLiteral("eq.txt"));
+    check(w.openPathForTest(md) && w.saveToPathForTest(txt) && ed->toPlainText().contains(QStringLiteral("$$%1$$").arg(latex)),
+          "Q Markdown to TXT keeps the text", ed->toPlainText());
 }
 
 // 1.13.0: Insert > Symbol… and \name autocomplete in the real window.

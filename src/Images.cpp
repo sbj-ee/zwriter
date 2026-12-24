@@ -529,6 +529,31 @@ QStringList unreferencedMarkdownAssets(const QString &markdownPath, const QStrin
     return out;
 }
 
+QString markdownEquation(const QString &latex)
+{
+    return latex.contains(QLatin1Char('\n')) ? QStringLiteral("$$\n%1\n$$").arg(latex) : QStringLiteral("$$%1$$").arg(latex);
+}
+
+// The Markdown for the equation at `position` of `doc`, or nothing if its LaTeX
+// can't be told from the $ around it.
+static QString equationInMarkdown(const QTextDocument *doc, int position, const QString &source)
+{
+    QStringList lines = source.split(QLatin1Char('\n'));
+    lines.removeIf([](const QString &l) { return l.trimmed().isEmpty(); }); // a blank line would end it
+    const QString latex = lines.join(QLatin1Char('\n'));
+    if (latex.isEmpty() || latex.contains(QLatin1String("$$"))) {
+        return QString();
+    }
+    const QTextBlock b = doc->findBlock(position);
+    if (b.text().trimmed().size() > 1) {
+        static const QRegularExpression dollar(QStringLiteral(R"((?<!\\)\$)"));
+        return latex.contains(dollar) ? QStringLiteral("$$%1$$").arg(latex) : QStringLiteral("$%1$").arg(latex.trimmed());
+    }
+    const auto text = [](const QTextBlock &n) { return n.isValid() && !n.text().trimmed().isEmpty(); };
+    return (text(b.previous()) ? QStringLiteral("\n") : QString()) + markdownEquation(latex)
+           + (text(b.next()) ? QStringLiteral("\n") : QString());
+}
+
 QTextDocument *withPicturesAsMarkdownLinks(const QTextDocument *doc, const QString &markdownPath,
                                            QString *message)
 {
@@ -552,6 +577,11 @@ QTextDocument *withPicturesAsMarkdownLinks(const QTextDocument *doc, const QStri
     QList<QPair<int, QString>> links;
     // Copy in document order so image-001 is the first picture.
     for (auto it = pictures.crbegin(); it != pictures.crend(); ++it) {
+        const QString math = equationInMarkdown(copy, it->first, equationSource(doc, it->second).latex);
+        if (!math.isEmpty()) {
+            links.prepend({it->first, math});
+            continue;
+        }
         const QVariant v = doc->resource(QTextDocument::ImageResource, QUrl(it->second));
         QByteArray bytes = v.toByteArray();
         if (v.typeId() == QMetaType::QImage) {

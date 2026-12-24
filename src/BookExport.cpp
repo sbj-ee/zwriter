@@ -8,6 +8,7 @@
 #include "BookManifest.hpp"
 #include "Captions.hpp"
 #include "DocumentIo.hpp"
+#include "EquationMarkdown.hpp"
 #include "ParagraphStyles.hpp"
 
 #include <QBuffer>
@@ -69,7 +70,7 @@ void removeBlock(QTextDocument *d, const QTextBlock &b)
 // A chapter file ready to go into the book: no ToC of its own, captions
 // numbered for its place (or unlabelled), no first heading repeating the title.
 bool loadChapter(const BookManifest &book, int i, const Options &o, const QFont &font, QTextDocument *d,
-                 QString *title)
+                 QString *title, qreal equationPt, qreal maxWidth)
 {
     const QString abs = book.absolutePath(i);
     if (abs.isEmpty() || book.isMissing(i)) {
@@ -83,7 +84,7 @@ bool loadChapter(const BookManifest &book, int i, const Options &o, const QFont 
         if (!f.open(QIODevice::ReadOnly)) {
             return false;
         }
-        d->setMarkdown(QString::fromUtf8(f.readAll()));
+        Equations::setMarkdown(d, QString::fromUtf8(f.readAll()), equationPt, maxWidth);
     } else if (!DocumentIo::load(d, abs, nullptr)) {
         return false;
     }
@@ -245,7 +246,8 @@ Result build(const BookManifest &book, const Options &options, const PrintLayout
         }
         QTextDocument ch;
         QString title;
-        if (!loadChapter(book, i, options, defaultFont, &ch, &title)) {
+        if (!loadChapter(book, i, options, defaultFont, &ch, &title, defaultFont.pointSizeF() > 0 ? defaultFont.pointSizeF() : 12.0,
+                         PrintLayout::textWidth(page))) {
             r.skipped << book.at(i).path;
             continue;
         }
@@ -878,7 +880,7 @@ bool writeEpub(const BookManifest &book, const Options &options, const QString &
         }
         QTextDocument ch;
         QString ct;
-        if (!loadChapter(book, i, options, QFont(), &ch, &ct)) {
+        if (!loadChapter(book, i, options, QFont(), &ch, &ct, kBodyPt, 0)) {
             if (skipped) {
                 *skipped << book.at(i).path;
             }

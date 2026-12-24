@@ -17,6 +17,7 @@
 #include "PageSettingsDialog.hpp"
 #include "PageSetup.hpp"
 #include "Ruler.hpp"
+#include "EquationMarkdown.hpp"
 #include "Images.hpp"
 #include "ImagePropertiesDialog.hpp"
 #include "AlignmentActions.hpp"
@@ -521,6 +522,9 @@ bool MainWindow::saveToPath(const QString &path, DocumentIo::Format format)
         all.setBlockFormat(QTextBlockFormat());
         all.setCharFormat(QTextCharFormat());
         plainCopy->setDefaultFont(richDocumentFont());
+        if (format == DocumentIo::Format::Odt || format == DocumentIo::Format::Rtf) {
+            Equations::adoptMarkdownText(plainCopy.get(), richDocumentFont().pointSizeF(), Images::columnWidth(m_editor->document()));
+        }
         doc = plainCopy.get();
     }
 
