@@ -115,6 +115,20 @@ target_include_directories(zwriter_odf PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(zwriter_odf PUBLIC Qt6::Core PRIVATE miniz)
 link_libraries(zwriter_odf)
 
+# Equations: LaTeX math laid out and painted in process by the vendored
+# MicroTeX (third_party/microtex/README.md lists what was changed in it).
+file(GLOB_RECURSE _microtex_sources CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/microtex/src/*.cpp")
+add_library(microtex STATIC ${_microtex_sources})
+target_compile_definitions(microtex PUBLIC BUILD_QT)
+target_include_directories(microtex SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/microtex/src)
+target_link_libraries(microtex PUBLIC Qt6::Gui)
+set_property(TARGET microtex PROPERTY COMPILE_OPTIONS "")
+set_target_properties(microtex PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+add_library(zwriter_equation STATIC src/Equation.cpp src/Equation.hpp src/microtex.qrc)
+target_include_directories(zwriter_equation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(zwriter_equation PUBLIC Qt6::Gui PRIVATE microtex)
+
 add_executable(zwriter
   src/main.cpp
   src/MainWindow.cpp
@@ -222,7 +236,7 @@ add_executable(zwriter
   src/fonts.qrc
 )
 
-target_link_libraries(zwriter PRIVATE Qt6::Widgets Qt6::PrintSupport Qt6::Network zwriter_update)
+target_link_libraries(zwriter PRIVATE Qt6::Widgets Qt6::PrintSupport Qt6::Network zwriter_update zwriter_equation)
 target_include_directories(zwriter PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${ZWRITER_GENERATED_DIR}
@@ -368,6 +382,12 @@ if(ZWRITER_BUILD_TESTS)
   target_link_libraries(odt_roundtrip_test PRIVATE Qt6::Gui)
   add_test(NAME odt_roundtrip COMMAND odt_roundtrip_test)
   set_tests_properties(odt_roundtrip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  # Equations: LaTeX to image, errors, live typing, nothing carried over.
+  add_executable(equation_test tests/equation_test.cpp)
+  target_link_libraries(equation_test PRIVATE zwriter_equation)
+  add_test(NAME equation COMMAND equation_test)
+  set_tests_properties(equation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   # Images in documents: ODT pictures round trip, LibreOffice-shaped frames.
   add_executable(images_test

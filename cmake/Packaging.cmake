@@ -58,6 +58,13 @@ if(UNIX AND NOT APPLE)
           DESTINATION share/doc/zwriter
           RENAME iA-Writer-Fonts-OFL.md
           COMPONENT zwriter)
+  # MicroTeX and its embedded equation fonts: licences.
+  install(FILES ${CMAKE_SOURCE_DIR}/third_party/microtex/LICENSE
+          DESTINATION share/doc/zwriter/microtex
+          COMPONENT zwriter)
+  install(DIRECTORY ${CMAKE_SOURCE_DIR}/third_party/microtex/licenses/
+          DESTINATION share/doc/zwriter/microtex
+          COMPONENT zwriter)
   install(DIRECTORY ${CMAKE_SOURCE_DIR}/assets/
           DESTINATION share/zwriter/assets
           COMPONENT zwriter
