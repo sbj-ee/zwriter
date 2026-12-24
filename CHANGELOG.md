@@ -3,6 +3,18 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.31.2] — 2026-12-24
+
+Readable output in dark mode.
+
+- **PDF and print:** with the desktop in Dark Mode (seen on macOS), body text came out white on
+  white, so it was invisible. Pages are now always black on white, whatever the desktop's colors.
+  This covers PDF export, printing, print preview and book PDFs. Text you have colored keeps its
+  color.
+- **EPUB:** code blocks and inline code are readable when a reader app switches to a dark page.
+  Their light gray shade stayed behind the light text; it is now a see-through gray that looks the
+  same on a white page. Old readers that don't support see-through colors still show the light gray.
+
 ## [1.31.1] — 2026-12-20
 
 Spacing between list items.
