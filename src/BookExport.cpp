@@ -901,6 +901,9 @@ bool writeEpub(const BookManifest &book, const Options &options, const QString &
     manifest.prepend(QStringLiteral("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"));
     manifest.prepend(QStringLiteral("<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>"));
 
+    // Code is shaded with a see-through gray: like #eeeeee on a white page, and still
+    // dark behind the light text of a reader's dark page. Readers that don't know
+    // rgba() keep the plain gray.
     const QString baseCss = QStringLiteral(
         "body { font-family: serif; line-height: 1.4; }\n"
         "h1 { font-size: 1.6em; margin: 1em 0 0.8em 0; }\n"
@@ -912,9 +915,11 @@ bool writeEpub(const BookManifest &book, const Options &options, const QString &
         "th { font-weight: bold; text-align: left; }\n"
         "td p, th p { margin: 0; }\n"
         ".caption { text-align: center; font-style: italic; }\n"
-        "pre { font-family: monospace; font-size: 0.9em; line-height: 1.3; white-space: pre-wrap; background: #eeeeee;\n"
+        "pre { font-family: monospace; font-size: 0.9em; line-height: 1.3; white-space: pre-wrap;\n"
+        "      background: #eeeeee; background: rgba(128, 128, 128, 0.13);\n"
         "      margin: 0 0 0.8em 0; padding: 0.4em 0.6em; }\n"
-        "code { font-family: monospace; font-size: 0.95em; background: #eeeeee; white-space: pre-wrap; }\n"
+        "code { font-family: monospace; font-size: 0.95em; white-space: pre-wrap;\n"
+        "       background: #eeeeee; background: rgba(128, 128, 128, 0.13); }\n"
         "pre code { font-size: 1em; background: none; }\n"
         ".titlepage { text-align: center; margin-top: 30%; }\n"
         ".title { font-size: 2.2em; }\n"
