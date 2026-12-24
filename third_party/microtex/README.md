@@ -20,8 +20,7 @@ Lays out LaTeX math in process, so zwriter needs no TeX installation. Used only 
 
 ## Changed
 
-The spike on which this is based (`spikes/microtex` on the `spike/microtex` branch) lists what upstream
-gets wrong. In short:
+What zwriter's copy does differently:
 
 - **Crashes and hangs on incomplete or hostile input.** Empty arguments, tables with uneven rows or
   spans, `smallmatrix`, very tall delimiters, out-of-range numbers, reads past the end of the source.

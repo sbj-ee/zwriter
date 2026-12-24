@@ -96,6 +96,8 @@ You can reorder and change level from the outline or the Edit menu (ODT and Mark
 
 **Code.** **Format → Code Block** (`Ctrl+Alt+C`) sets the paragraphs you select in a monospace face on a light shaded band that follows the theme; press it again to return to Body Text. **Format → Code** (`Ctrl+Shift+C`) does the same for the words you select, or for what you type next. Spaces and tabs stay exactly as typed, and spell check, math auto-replace, `\name` symbols and smart quotes are off in code. In a saved ODT the two are LibreOffice's **Preformatted Text** and **Source Text** styles, so they survive a round trip through LibreOffice. Print, PDF and EPUB keep the monospace face and the shading (EPUB sets code in `<pre>` and `<code>`). Code is for ODT documents; in Markdown mode, use backticks and fenced blocks.
 
+**Equations.** **Insert → Equation…** (`Ctrl+Shift+J`) opens a window where you write an equation in LaTeX and see it drawn as you type. The buttons insert fractions, roots, sums, matrices and symbols; **Tab** moves to the next □ slot. **Ctrl+Enter** puts the equation in the document on a line of its own. To change one, double-click it, or right-click it and choose **Edit Equation…**. Equations stay editable in ODT and RTF files. In a Markdown document the equation is written as `$$…$$`; saving that document as ODT or RTF, or exporting it in a book, turns `$$…$$` in a paragraph of its own into a drawn equation. LaTeX that zwriter can't draw stays as text.
+
 **File → New from Outline…** (see [Documents & Modes](#documents-modes)) starts a document from a typed outline.
 
 ## Export & Printing
@@ -165,6 +167,7 @@ These formatting shortcuts apply in rich-text documents (the Format menu is hidd
 | Insert Table… | Ctrl+Shift+I |
 | Insert Page Break | Ctrl+Enter |
 | Insert → Symbol… | Ctrl+Shift+Y |
+| Insert → Equation… | Ctrl+Shift+J |
 | Insert → Comment | Ctrl+Alt+M (macOS: Cmd+Option+A) |
 
 **Nested subscripts and superscripts.** To write an exponent that has a subscript in it, such as the diode equation i_D = I_0(e^(v_D/ηV_T) − 1), turn on the superscript (Ctrl+.), type or select the exponent, then press Ctrl+, on the part that should drop down: Ctrl+, on superscript text adds a subscript level inside it instead of replacing the superscript. Ctrl+. on subscript text nests a superscript the same way. Press the same key again to take that level off (Ctrl+, on a subscript inside a superscript goes back to the plain superscript). Up to three levels. Each level is drawn smaller and shifted, and the status bar names what you are in, for example "Subscript in superscript". With a selection, the first selected character decides: on plain text the key applies one level to the whole selection, on text that already has a script it nests (or, if that character already ends in the key's level, takes that level off every run). Files saved by earlier versions open unchanged. LibreOffice writes one level per character, so in a LibreOffice file a nested position such as "14% 34%" is read as a nested level, and an inner span replaces the outer one.

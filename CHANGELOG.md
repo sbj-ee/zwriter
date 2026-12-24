@@ -3,6 +3,26 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.32.0] — 2026-12-24
+
+Math equations.
+
+- **Insert → Equation…** (`Ctrl+Shift+J`) opens an equation editor: LaTeX with a live preview,
+  buttons for fractions, roots, sums, matrices, Greek letters and more, □ slots that `Tab` steps
+  through, and command completion. Mistakes are explained as you type. No TeX installation is needed.
+- **Editable:** double-click an equation, or right-click it and choose **Edit Equation…**. Each
+  change is one undo step and keeps the text wrap and any resizing.
+- **ODT and RTF:** the LaTeX is stored inside the equation's picture, so it can still be edited
+  after saving, copy and paste, or saving the file in LibreOffice. Other programs show a picture; in
+  ODT its alt text is the LaTeX.
+- **Print, PDF and EPUB:** equations are sharp and the size of the text around them. In EPUB they
+  follow the reader's text size, have a white background for dark pages, and the LaTeX as alt text.
+- **Markdown:** saving as Markdown writes `$$…$$` instead of a picture file. `$$…$$` in a paragraph
+  of its own becomes an equation when a Markdown document is saved as ODT or RTF, or is a chapter of
+  an exported book. Code, and LaTeX that can't be drawn, stay as text.
+- Equations stand on a line of their own; equations within a line of text are not supported yet.
+  Neither are `\newcommand` and `\multicolumn`. The Markdown preview shows the LaTeX as text.
+
 ## [1.31.2] — 2026-12-24
 
 Readable output in dark mode.
