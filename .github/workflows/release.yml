@@ -354,19 +354,50 @@ jobs:
             fi
           fi
 
-      - name: Install Qt + build tools (brew)
-        run: brew install qt cmake ninja hunspell libsodium pkg-config
+      # Homebrew stopped building Intel macOS bottles in September 2026, so
+      # `brew install qt` builds Qt and ~80 dependencies from source and fails.
+      # Use Qt's own prebuilt macOS binaries instead (universal x86_64 + arm64;
+      # 6.13 dropped x86_64). cmake, ninja, pkg-config and libsodium are
+      # already on the runner; only hunspell is installed from Homebrew, which
+      # builds it from source in a few minutes.
+      - name: Install Qt 6.12.1 (prebuilt)
+        id: install-qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: '6.12.1'
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtmultimedia
+          cache: true
+
+      - name: Install hunspell (brew) and check preinstalled build tools
+        run: |
+          set -euo pipefail
+          brew install hunspell
+          for t in cmake ninja pkg-config; do
+            command -v "$t" >/dev/null || { echo "::error::$t is not installed"; exit 1; }
+          done
+          cmake --version | head -1
+          ninja --version
+          pkg-config --modversion libsodium
 
       # CMakeLists.txt defaults to arm64 on macOS; x86_64 on the command line wins.
-      # $(brew --prefix qt) is /usr/local/opt/qt on Intel. The deployment target
-      # stays the project's default (macOS 14.0), as for Apple Silicon.
+      # Qt comes from install-qt-action (qt-root-dir), not Homebrew. The
+      # deployment target stays the project's default (macOS 14.0), as for
+      # Apple Silicon.
       - name: Configure x86_64
+        env:
+          QT_ROOT_DIR: ${{ steps.install-qt.outputs.qt-root-dir }}
         run: |
+          set -euo pipefail
+          test -x "$QT_ROOT_DIR/bin/macdeployqt"
+          "$QT_ROOT_DIR/bin/qmake" -v
+          lipo -archs "$QT_ROOT_DIR/lib/QtCore.framework/QtCore"
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
-          echo "brew prefix: $(brew --prefix), qt: $(brew --prefix qt)"
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
 
       - name: Tag must match project() VERSION
         run: |

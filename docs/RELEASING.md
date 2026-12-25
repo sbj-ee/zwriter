@@ -26,7 +26,8 @@
    `SHA256SUMS.minisig` can never be installed by the in-app updater.
 4. Intel Macs: the same tag push also starts `Build macOS Intel` on `macos-15-intel`, which
    builds `zwriter-X.Y.Z-Darwin-x86_64.dmg` and adds it to the release with a re-signed
-   `SHA256SUMS`. It never holds up the Linux or Apple Silicon packages. If it got no runner,
+   `SHA256SUMS`. It uses Qt's own prebuilt macOS binaries (Qt 6.12.1, the last release with
+   Intel support) instead of Homebrew, which no longer provides Intel bottles. It never holds up the Linux or Apple Silicon packages. If it got no runner,
    use **Re-run failed jobs**.
    To add the Intel `.dmg` to a release published before this job existed (such as `v1.34.0`),
    open **Actions → Release → Run workflow**, choose branch `main`, enter the tag, and leave
