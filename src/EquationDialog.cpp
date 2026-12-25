@@ -5,6 +5,7 @@
 #include "PrintLayout.hpp"
 
 #include <QAbstractItemView>
+#include <QCheckBox>
 #include <QCompleter>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -13,6 +14,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMap>
 #include <QMessageBox>
 #include <QPainter>
@@ -515,6 +517,26 @@ EquationDialog::EquationDialog(const ThemeColors &colors, QWidget *parent)
     m_inText->setToolTip(QStringLiteral("Part of the sentence, in a compact form"));
     bottom->addWidget(m_ownLine);
     bottom->addWidget(m_inText);
+    m_numbered = new QCheckBox(QStringLiteral("&Numbered"), this);
+    m_numbered->setObjectName(QStringLiteral("equationNumbered"));
+    m_numbered->setToolTip(QStringLiteral("A number at the right margin, such as (2.1)"));
+    m_number = new QLineEdit(this);
+    m_number->setObjectName(QStringLiteral("equationNumber"));
+    m_number->setAccessibleName(QStringLiteral("Number"));
+    m_number->setPlaceholderText(QStringLiteral("Automatic"));
+    m_number->setToolTip(QStringLiteral("Leave empty to have it numbered in order, or type your own, such as 3a"));
+    m_number->setMaxLength(20);
+    m_number->setFixedWidth(m_number->fontMetrics().horizontalAdvance(QStringLiteral("Automatic")) + 24);
+    bottom->insertWidget(bottom->indexOf(m_inText), m_numbered);
+    bottom->insertWidget(bottom->indexOf(m_inText), m_number);
+    bottom->insertSpacing(bottom->indexOf(m_inText), 12);
+    const auto enable = [this] {
+        m_numbered->setEnabled(m_ownLine->isChecked());
+        m_number->setEnabled(m_ownLine->isChecked() && m_numbered->isChecked());
+    };
+    connect(m_ownLine, &QRadioButton::toggled, this, enable);
+    connect(m_numbered, &QCheckBox::toggled, this, enable);
+    enable();
     bottom->addStretch(1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
     m_insert = buttons->addButton(QStringLiteral("&Insert"), QDialogButtonBox::AcceptRole);
@@ -598,7 +620,9 @@ void EquationDialog::refresh()
         m_preview->setEquation(Equation());
         return;
     }
-    if (!eq.error().isEmpty()) {
+    if (!eq.error().isEmpty() && source.contains(QLatin1String("\\tag")) && !m_numbered->isHidden()) {
+        m_message->setText(QStringLiteral("Tick Numbered instead of writing \\tag. The box next to it takes a number of your own."));
+    } else if (!eq.error().isEmpty()) {
         m_message->setText(eq.error());
     } else if (unfilled) {
         m_message->setText(QStringLiteral("Fill in or delete each □. Tab goes to the next one."));
@@ -635,6 +659,17 @@ Equation::Style EquationDialog::style() const
     return m_inText->isChecked() ? Equation::Style::Inline : Equation::Style::Display;
 }
 
+void EquationDialog::setNumber(const Equations::Number &number)
+{
+    m_numbered->setChecked(number.kind != Equations::Number::None);
+    m_number->setText(number.text);
+}
+
+Equations::Number EquationDialog::number() const
+{
+    return m_ownLine->isChecked() && m_numbered->isChecked() ? Equations::Number::fromText(m_number->text()) : Equations::Number();
+}
+
 void EquationDialog::setEditing()
 {
     m_editing = true;
@@ -644,10 +679,12 @@ void EquationDialog::setEditing()
                              .arg(QKeySequence(Qt::CTRL | Qt::Key_Return).toString(QKeySequence::NativeText)));
 }
 
-void EquationDialog::setSizeVisible(bool visible)
+void EquationDialog::setMarkdown()
 {
-    m_sizeLabel->setVisible(visible);
-    m_size->setVisible(visible);
+    m_sizeLabel->hide();
+    m_size->hide();
+    m_numbered->hide();
+    m_number->hide();
 }
 
 QString EquationDialog::message() const { return m_message->text(); }

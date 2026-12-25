@@ -4,6 +4,7 @@
 // □ where something is to be filled in: the first is selected, Tab goes to the
 // next. Typing \al offers \alpha, \aleph …
 #include "Equation.hpp"
+#include "EquationObjects.hpp"
 #include "Theme.hpp"
 
 #include <QDialog>
@@ -11,9 +12,11 @@
 #include <QPlainTextEdit>
 #include <QString>
 
+class QCheckBox;
 class QCompleter;
 class QDoubleSpinBox;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QRadioButton;
 class QToolButton;
@@ -83,10 +86,14 @@ public:
     // On a line of its own, or in the text; the preview shows it that way.
     void setStyle(Equation::Style style);
     Equation::Style style() const;
+    // Only an equation on a line of its own can have a number.
+    void setNumber(const Equations::Number &number);
+    Equations::Number number() const;
     // Changing an equation that is in the document, rather than adding one.
     void setEditing();
-    // A Markdown document stores only the LaTeX, so there is no size to choose.
-    void setSizeVisible(bool visible);
+    // A Markdown document stores only the LaTeX: no size, and the number is a
+    // \tag{} in the text.
+    void setMarkdown();
 
     EquationEdit *edit() const { return m_edit; }
     QPushButton *insertButton() const { return m_insert; }
@@ -109,6 +116,8 @@ private:
     QDoubleSpinBox *m_size = nullptr;
     QRadioButton *m_ownLine = nullptr;
     QRadioButton *m_inText = nullptr;
+    QCheckBox *m_numbered = nullptr;
+    QLineEdit *m_number = nullptr;
     QPushButton *m_insert = nullptr;
     QString m_initial;
     bool m_editing = false;

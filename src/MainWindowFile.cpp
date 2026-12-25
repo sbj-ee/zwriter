@@ -726,7 +726,7 @@ bool MainWindow::openPath(const QString &path)
         statusBar()->showMessage(QStringLiteral("Table of contents updated to the current book"), 5000);
     }
     if (renumberCaptions() > 0) {
-        statusBar()->showMessage(QStringLiteral("Figure numbers updated"), 5000);
+        statusBar()->showMessage(QStringLiteral("Figure and equation numbers updated"), 5000);
     }
     return true;
 }

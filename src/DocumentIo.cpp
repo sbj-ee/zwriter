@@ -662,7 +662,7 @@ QString rtfPicture(const QTextDocument *doc, const QTextImageFormat &f)
         out += QLatin1Char('\n');
     }
     out += QLatin1Char('}');
-    if (equation.descentPt >= 0.0) { // in a line of text: lowered from the baseline, in half points
+    if (equation.descentPt >= 0.0) { // lowered from the baseline, in half points
         const int down = qRound(h * 72.0 / 96.0 * equation.descentPt / equation.sizePt.height() * 2.0);
         out = QStringLiteral("{\\dn%1 %2}").arg(down).arg(out);
     }
@@ -729,6 +729,12 @@ QString documentToRtf(const QTextDocument *doc)
         if (bf.lineHeightType() == QTextBlockFormat::ProportionalHeight && bf.lineHeight() > 0
             && bf.lineHeight() != 100) {
             out += QStringLiteral("\\sl%1\\slmult1").arg(qRound(240 * bf.lineHeight() / 100.0));
+        }
+        if (!Images::equationNumber(block).isEmpty()) { // centred, and at the right margin
+            for (const QTextOption::Tab &t : bf.tabPositions()) {
+                out += (t.type == QTextOption::RightTab ? QStringLiteral("\\tqr\\tx%1") : QStringLiteral("\\tx%1"))
+                           .arg(qRound(t.position * 1440.0 / PrintLayout::layoutDpi()));
+            }
         }
         out += QStringLiteral("\\f0\\fs%1 ").arg(qRound(basePt * 2));
         if (const QTextList *list = block.textList()) {
@@ -2689,12 +2695,12 @@ void patchTableStyles(OdfXml::Node &root)
 // An equation also gets its LaTeX as the frame's description (what a screen
 // reader says; zwriter reads it back from the PNG) and its true size: Qt takes
 // document px for 1/96 inch, but equations are sized like text, at layoutDpi().
-// One in a line of text is placed from the baseline (svg:y, negative is up).
+// It is placed from the baseline (svg:y, negative is up).
 struct FrameInfo {
     Images::Wrap wrap = Images::Wrap::Inline;
     QString latex;
     QSizeF equationPt;
-    qreal abovePt = -1.0; // in a line of text: how far above the baseline it reaches
+    qreal abovePt = -1.0; // how far above the baseline it reaches, if known
 };
 bool patchFrames(OdfXml::Node &root, const QList<FrameInfo> &frames)
 {
@@ -2722,7 +2728,7 @@ bool patchFrames(OdfXml::Node &root, const QList<FrameInfo> &frames)
             anyInText = true;
             n.setAttribute(QStringLiteral("svg:y"), QStringLiteral("%1pt").arg(-info.abovePt, 0, 'f', 3));
             n.removeAttribute(QStringLiteral("draw:style-name"));
-            n.attributes.prepend({QStringLiteral("draw:style-name"), QStringLiteral("zwEquationInText")});
+            n.attributes.prepend({QStringLiteral("draw:style-name"), QStringLiteral("zwEquation")});
         }
         if (w != Images::Wrap::Inline) {
             anyFloat = true;
@@ -2737,7 +2743,7 @@ bool patchFrames(OdfXml::Node &root, const QList<FrameInfo> &frames)
         return true;
     }
     const QString inText = QStringLiteral(
-        "<style:style style:name=\"zwEquationInText\" style:family=\"graphic\">"
+        "<style:style style:name=\"zwEquation\" style:family=\"graphic\">"
         "<style:graphic-properties style:vertical-pos=\"from-top\" style:vertical-rel=\"baseline\"/></style:style>");
     const QString floats = QStringLiteral(
         "<style:style style:name=\"zwImageLeft\" style:family=\"graphic\">"
@@ -3233,6 +3239,28 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
     return true;
 }
 
+// Qt writes tab stops as px at 96 per inch; those of numbered equations are at
+// layoutDpi(), like the text.
+void scaleTabs(QTextDocument *doc)
+{
+    const qreal scale = 96.0 / PrintLayout::layoutDpi();
+    if (qFuzzyCompare(scale, 1.0)) {
+        return;
+    }
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (Images::equationNumber(b).isEmpty()) {
+            continue;
+        }
+        QList<QTextOption::Tab> tabs = b.blockFormat().tabPositions();
+        for (QTextOption::Tab &t : tabs) {
+            t.position *= scale;
+        }
+        QTextBlockFormat bf;
+        bf.setTabPositions(tabs);
+        QTextCursor(b).mergeBlockFormat(bf);
+    }
+}
+
 void spellOutDefaultFamilies(QTextDocument *doc, const QFont &defaultFont)
 {
     QStringList families = defaultFont.families();
@@ -3672,6 +3700,7 @@ bool writeFormat(QTextDocument *doc, const QString &path, Format format, QString
         // out so the file records the face actually shown.
         std::unique_ptr<QTextDocument> copy(doc->clone());
         spellOutDefaultFamilies(copy.get(), doc->defaultFont());
+        scaleTabs(copy.get());
         Scripts::restoreStacks(doc, copy.get()); // clone() may drop custom properties
         // Qt's ODF package is built in memory, patched there, and written once.
         QByteArray odf;

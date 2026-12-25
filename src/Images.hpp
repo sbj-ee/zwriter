@@ -22,6 +22,7 @@ class QTextDocument;
 // a document image resource holding the file's original bytes (PNG stays PNG,
 // JPEG stays JPEG). ODT saves embed them in the package's Pictures/ folder.
 class QPainter;
+class QTextBlock;
 
 namespace Images {
 
@@ -43,7 +44,9 @@ struct EquationSource {
     QString latex; // empty: not an equation
     qreal pointSize = 0.0;
     QSizeF sizePt; // as laid out, before any resizing by the user
-    qreal descentPt = -1.0; // in a line of text: how far below the baseline it reaches
+    qreal descentPt = -1.0; // how far below the baseline it reaches; < 0: not known (1.32.0)
+    bool inText = false;    // belongs in a line of text (Equation::Style::Inline)
+    bool ownNumber = false; // see OwnNumberProperty
 };
 void setEquationSource(QImage *image, const EquationSource &source);
 EquationSource equationSource(const QTextDocument *doc, const QString &name);
@@ -51,17 +54,20 @@ EquationSource equationSource(const QTextDocument *doc, const QString &name);
 // The same on the picture's format in the document.
 constexpr int LatexProperty = QTextFormat::UserProperty + 0x5F01;     // QString
 constexpr int PointSizeProperty = QTextFormat::UserProperty + 0x5F02; // qreal
-// Only on equations that belong in a line of text (Equation::Style::Inline):
-// the part of the height, 0 to 1, that is below the text's baseline.
+// The part of the height, 0 to 1, that is below the text's baseline.
 constexpr int DepthProperty = QTextFormat::UserProperty + 0x5F03; // qreal
-inline bool isInText(const QTextFormat &format) { return format.hasProperty(DepthProperty); }
+// Belongs in a line of text (Equation::Style::Inline).
+constexpr int InTextProperty = QTextFormat::UserProperty + 0x5F04; // bool
+// Its number was given by the user: renumbering leaves it alone.
+constexpr int OwnNumberProperty = QTextFormat::UserProperty + 0x5F05; // bool
+inline bool isInText(const QTextFormat &format) { return format.boolProperty(InTextProperty); }
 
-// Gives such an equation the vertical alignment InTextPictures needs for its
+// Gives an equation with a DepthProperty the vertical alignment InTextPictures needs for its
 // present size. To be called whenever the size changes. present: what `format`
 // is going to be merged into, if anything.
 void alignInText(QTextImageFormat *format, const QTextCharFormat &present = QTextCharFormat());
 
-// Puts equations in a line of text on its baseline. Qt can't: it stands a
+// Puts equations on the baseline of their line. Qt can't: it stands a
 // picture on the baseline, or centres it, and versions differ in where. So this
 // handler asks Qt only for the room, and works out the place itself. Every
 // other picture goes to Qt's own handler. Needed wherever a document is laid
@@ -88,6 +94,15 @@ private:
 };
 // Installs one on a document that has none (parented to its layout).
 void layOutInText(QTextDocument *doc);
+
+// A numbered equation is a paragraph of its own: tab, picture, tab, "(2.1)".
+// The number is ordinary text recognised by its form, like a caption's label,
+// so it survives every file format. It may also be the user's own, "(3a)" or
+// "(*)". Returns it with its parentheses, or nothing.
+QString equationNumber(const QTextBlock &block);
+// Sets the tab stops that centre these equations and put the numbers at the
+// right margin, for the width each has now. Not an undo step of its own.
+void placeEquationNumbers(QTextDocument *doc);
 
 // Marks the equations among the pictures in [from, to) (to < 0: the end) from
 // their PNGs, and undoes the rounding of their size to whole px. fromFile: the

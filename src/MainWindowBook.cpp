@@ -8,6 +8,7 @@
 #include "BookToc.hpp"
 #include "BookExportDialog.hpp"
 #include "Captions.hpp"
+#include "EquationObjects.hpp"
 #include "PageSettingsDialog.hpp"
 #include "PageSetup.hpp"
 #include "Ruler.hpp"
@@ -259,7 +260,19 @@ int MainWindow::renumberCaptions(bool joinPrevious)
         return 0;
     }
     const QScopedValueRollback guard(m_renumbering, true);
-    return Captions::renumber(m_editor->document(), chapterNumber(), joinPrevious);
+    QTextDocument *doc = m_editor->document();
+    const int captions = Captions::renumber(doc, chapterNumber(), joinPrevious);
+    const int equations = Equations::renumber(doc, chapterNumber(), joinPrevious || captions > 0);
+    placeEquationNumbers();
+    return captions + equations;
+}
+
+void MainWindow::placeEquationNumbers()
+{
+    // Not an edit: it follows the width of the page.
+    const QScopedValueRollback renumbering(m_renumbering, true);
+    const QScopedValueRollback guard(m_suppressDirty, true);
+    Images::placeEquationNumbers(m_editor->document());
 }
 
 namespace {

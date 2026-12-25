@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Equation.hpp"
+#include "EquationObjects.hpp"
 #include "StyleFonts.hpp"
 
 #include "BookExport.hpp"
@@ -149,7 +150,9 @@ public:
     bool refreshBookToc();
     // Figure <chapter>.<n> labels on Caption paragraphs; chapter = place of
     // this file in the open book (0 = not in one).
+    // Equations with a number get theirs the same way: "(2.1)".
     int renumberCaptions(bool joinPrevious = false);
+    void placeEquationNumbers();
     int chapterNumber() const;
     // Folder the Save dialog opens in: the file's own folder, else the open
     // book's folder (bookDir), else the last-used / Documents folder.
@@ -194,7 +197,8 @@ public:
     QAction *equationAction() const { return m_equationAction; }
     // Insert > Equation…: the editor window, then insertEquation().
     void showEquationDialog();
-    bool insertEquation(const QString &latex, qreal pointSize, Equation::Style style = Equation::Style::Display);
+    bool insertEquation(const QString &latex, qreal pointSize, Equation::Style style = Equation::Style::Display,
+                        const Equations::Number &number = Equations::Number());
     // The same window for the equation at a document position (double click,
     // Edit Equation… in its context menu, Insert > Equation… with it selected).
     void editEquation(int position);
@@ -505,6 +509,7 @@ private:
     void rememberBookExportDir(const QString &exportedFile);
     QString runBookExportPath(const QString &title, const QString &filter, const QString &suffix);
     class QTimer *m_captionTimer = nullptr;
+    class QTimer *m_numberTimer = nullptr;
     bool m_renumbering = false;
     QToolBar *m_formatBar = nullptr;
     QMenu *m_fileMenu = nullptr;

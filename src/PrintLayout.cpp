@@ -128,6 +128,7 @@ void preparePages(QTextDocument *doc, const Page &page)
     fmt.setTopMargin(m.top);
     fmt.setBottomMargin(m.bottom);
     doc->rootFrame()->setFrameFormat(fmt);
+    Images::placeEquationNumbers(doc);
 }
 
 int pageOf(QTextDocument *doc, int position)

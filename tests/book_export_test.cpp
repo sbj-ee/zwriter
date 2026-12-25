@@ -166,7 +166,9 @@ int main(int argc, char **argv)
         c.insertBlock(QTextBlockFormat(), QTextCharFormat());
         c.insertText(QStringLiteral("The lift of a wing:"));
         check(Equations::insertDisplay(c, kLift, 12), "setup: equation");
-        c.insertText(QStringLiteral("where the density is "));
+        c.insertText(QStringLiteral("where"));
+        check(Equations::insertDisplay(c, QStringLiteral("q = \\frac{1}{2}\\rho v^2"), 12, {Equations::Number::Automatic}), "setup: numbered");
+        c.insertText(QStringLiteral("and the density is "));
         check(Equations::insertInText(c, QStringLiteral("\\rho_0"), 12), "setup: equation in the text");
         QString err;
         const bool saved = DocumentIo::save(&d, dir + QStringLiteral("/02 Birds.odt"), DocumentIo::Format::Odt, &err);
@@ -338,7 +340,7 @@ int main(int argc, char **argv)
     {
         // Q: $$…$$ in a Markdown chapter is an equation in the book.
         const QString folder = tmp.path() + QStringLiteral("/Math");
-        write(folder + QStringLiteral("/01 Math.md"), "# Math\n\nIt costs $5.\n\nThe angle $x_1$ and $\\frac{a}{b}$ here.\n\n$$\n\\sin^2 x_1 +\n\\cos^2 x_1 = 1\n$$\n\nEnd.\n");
+        write(folder + QStringLiteral("/01 Math.md"), "# Math\n\nIt costs $5.\n\nThe angle $x_1$ and $\\frac{a}{b}$ here.\n\n$$\n\\sin^2 x_1 +\n\\cos^2 x_1 = 1\n$$\n\n$$y \\tag{1}$$\n\n$$z \\tag{3a}$$\n\nEnd.\n");
         const BookManifest math = BookManifest::fromFolder(folder);
         const QString file = tmp.path() + QStringLiteral("/math.epub");
         check(BookExport::writeEpub(math, opt, file, &err), "Q EPUB of a Markdown chapter", err);
@@ -348,8 +350,13 @@ int main(int argc, char **argv)
               "Q its equation is a picture", ch1.right(400));
         const BookExport::Result joined = BookExport::build(math, opt, pageOf(layout), font);
         const QList<QTextImageFormat> pictures = Images::imageFormats(joined.doc.get());
-        check(pictures.size() == 3 && !Equations::latexOf(pictures.constLast()).isEmpty() && !Images::isInText(pictures.constLast()),
+        check(pictures.size() == 5 && !Equations::latexOf(pictures.constLast()).isEmpty() && !Images::isInText(pictures.constLast()),
               "Q also in the joined book (PDF, print)");
+        const QString all = joined.doc->toPlainText();
+        check(all.contains(QStringLiteral("\t\uFFFC\t(1.1)\n")) && all.contains(QStringLiteral("\t\uFFFC\t(3a)\n")), "Q numbered by chapter, or as given", all);
+        check(ch1.contains(QLatin1String("<p class=\"equation p1\"><span class=\"equation-number\">(1.1)</span><img "))
+                  && ch1.contains(QLatin1String("<span class=\"equation-number\">(3a)</span><img ")),
+              "Q numbered in the EPUB", ch1.right(700));
         check(Images::isInText(pictures.value(0)) && Images::isInText(pictures.value(1))
                   && pictures.value(1).verticalAlignment() == QTextCharFormat::AlignMiddle,
               "Q and $…$ in its line");

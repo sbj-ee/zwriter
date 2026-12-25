@@ -476,6 +476,31 @@ if(ZWRITER_BUILD_TESTS)
   add_test(NAME equation_inline COMMAND equation_inline_test)
   set_tests_properties(equation_inline PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # Numbered equations: order, place, files, \tag{}.
+  add_executable(equation_number_test
+    tests/equation_number_test.cpp
+    src/TableColumns.cpp
+    src/BookExport.cpp
+    src/BookManifest.cpp
+    src/Captions.cpp
+    src/DocumentIo.cpp
+    src/Annotations.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/Scripts.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/PrintLayout.cpp
+    src/EquationMarkdown.cpp
+    src/EquationObjects.cpp
+    src/EquationObjects.hpp
+    src/MarkdownSyntax.cpp
+  )
+  target_include_directories(equation_number_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(equation_number_test PRIVATE Qt6::Widgets Qt6::PrintSupport zwriter_equation)
+  add_test(NAME equation_number COMMAND equation_number_test)
+  set_tests_properties(equation_number PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   # Images in documents: ODT pictures round trip, LibreOffice-shaped frames.
   add_executable(images_test
     tests/images_test.cpp

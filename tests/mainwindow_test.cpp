@@ -3209,6 +3209,69 @@ void testEquation()
         flip(Equation::Style::Inline);
         check(ed->toPlainText() == before, "Q and back into the text", ed->toPlainText());
     }
+    {
+        // Numbered in the window: automatic, then a number of one's own.
+        const QString numbered = dir.filePath(QStringLiteral("numbered.odt"));
+        QTextDocument d;
+        QTextCursor c(&d);
+        c.insertText(QStringLiteral("First:"));
+        Equations::insertDisplay(c, latex, 12, {Equations::Number::Automatic});
+        c.insertText(QStringLiteral("Second:"));
+        DocumentIo::save(&d, numbered, DocumentIo::Format::Odt, nullptr);
+        check(w.openPathForTest(numbered), "Q opens a numbered equation");
+        QTest::qWait(300);
+        check(!ed->document()->isModified() && !ed->document()->isUndoAvailable(), "Q which is not an edit");
+        const auto places = [&] {
+            QStringList out;
+            for (QTextBlock b = ed->document()->begin(); b.isValid(); b = b.next()) {
+                if (!Images::equationNumber(b).isEmpty()) {
+                    const QTextLine l = b.layout()->lineAt(0);
+                    const bool right = b.layout()->lineCount() == 1 && qAbs(l.cursorToX(b.length() - 1) - l.width()) < 3
+                                       && qAbs((l.cursorToX(1) + l.cursorToX(2)) / 2 - l.width() / 2) < 1.5;
+                    out << Images::equationNumber(b) + (right ? QString() : QStringLiteral(" misplaced"));
+                }
+            }
+            return out.join(QLatin1Char(' '));
+        };
+        check(places() == QLatin1String("(1)"), "Q in its place", places());
+        ed->moveCursor(QTextCursor::End);
+        const auto inWindow = [&](const QString &own, bool wasNumbered) {
+            QTimer::singleShot(50, &w, [&, own, wasNumbered] {
+                auto *dlg = qobject_cast<EquationDialog *>(QApplication::activeModalWidget());
+                if (dlg) {
+                    check((dlg->number().kind != Equations::Number::None) == wasNumbered, "Q the window knows about the number");
+                    if (dlg->latex().isEmpty()) {
+                        dlg->setLatex(latex);
+                    }
+                    if (!own.isEmpty()) {
+                        dlg->setNumber(Equations::Number::fromText(own));
+                    }
+                    if (!shots.isEmpty()) {
+                        dlg->grab().save(shots + QStringLiteral("/equation-window-number.png"));
+                    }
+                    dlg->accept();
+                }
+            });
+        };
+        inWindow(QString(), true); // like the one before it
+        w.equationAction()->trigger();
+        QTest::qWait(400);
+        check(places() == QLatin1String("(1) (2)"), "Q the next one gets the next number", places());
+        inWindow(QStringLiteral("3a"), true);
+        w.editEquation(int(ed->toPlainText().indexOf(QChar(0xFFFC))));
+        QTest::qWait(400);
+        check(places() == QLatin1String("(3a) (1)"), "Q a number of one's own", places());
+        if (!shots.isEmpty()) {
+            w.grab().save(shots + QStringLiteral("/equation-numbered.png"));
+        }
+        ed->undo();
+        QTest::qWait(400);
+        check(places() == QLatin1String("(1) (2)") && ed->document()->isRedoAvailable(), "Q one undo step, and redo is there", places());
+        ed->redo();
+        QTest::qWait(400);
+        check(places() == QLatin1String("(3a) (1)"), "Q redone", places());
+        ed->document()->setModified(false);
+    }
     check(w.openPathForTest(md) && w.saveToPathForTest(txt) && ed->toPlainText().contains(QStringLiteral("$$%1$$").arg(latex)),
           "Q Markdown to TXT keeps the text", ed->toPlainText());
 }

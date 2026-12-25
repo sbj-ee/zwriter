@@ -565,6 +565,16 @@ MainWindow::MainWindow(QWidget *parent)
             m_captionTimer->start();
         }
     });
+    // Another width: numbered equations keep their place in it.
+    m_numberTimer = new QTimer(this);
+    m_numberTimer->setSingleShot(true);
+    m_numberTimer->setInterval(100);
+    connect(m_numberTimer, &QTimer::timeout, this, &MainWindow::placeEquationNumbers);
+    connect(m_editor->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, this, [this]() {
+        if (!m_renumbering) {
+            m_numberTimer->start();
+        }
+    });
     connect(m_editor, &QTextEdit::currentCharFormatChanged, this,
             [this](const QTextCharFormat &) { syncFormatActions(); });
 
@@ -2790,7 +2800,12 @@ void MainWindow::showEquationDialog()
         return;
     }
     EquationDialog dlg(Theme::colors(m_themeId), this);
-    dlg.setSizeVisible(!m_markdownMode);
+    if (m_markdownMode) {
+        dlg.setMarkdown();
+    }
+    if (!m_markdownMode && Equations::numberedBefore(m_editor->document(), selection.selectionEnd())) {
+        dlg.setNumber({Equations::Number::Automatic});
+    }
     qreal pt = m_editor->textCursor().charFormat().fontPointSize();
     if (pt <= 0) {
         pt = m_editor->document()->defaultFont().pointSizeF();
@@ -2798,7 +2813,7 @@ void MainWindow::showEquationDialog()
     dlg.setPointSize(pt > 0 ? pt : qreal(kDefaultBodyPointSize));
     dlg.setStyle(Equations::isInSentence(selection) ? Equation::Style::Inline : Equation::Style::Display);
     if (dlg.exec() == QDialog::Accepted) {
-        insertEquation(dlg.latex(), dlg.pointSize(), dlg.style());
+        insertEquation(dlg.latex(), dlg.pointSize(), dlg.style(), dlg.number());
     }
 }
 
@@ -2815,12 +2830,15 @@ void MainWindow::editEquation(int position)
     dlg.setEditing();
     dlg.setPointSize(pt);
     dlg.setStyle(Equations::styleOf(f));
+    const Equations::Number number = Equations::numberAt(doc, position);
+    dlg.setNumber(number);
     dlg.setLatex(latex);
     if (dlg.exec() != QDialog::Accepted
-        || (dlg.latex() == latex && qFuzzyCompare(dlg.pointSize(), pt) && dlg.style() == Equations::styleOf(f))) {
+        || (dlg.latex() == latex && qFuzzyCompare(dlg.pointSize(), pt) && dlg.style() == Equations::styleOf(f)
+            && dlg.number() == number)) {
         return;
     }
-    if (!Equations::replaceAt(doc, position, dlg.latex(), dlg.pointSize(), dlg.style(), &position)) {
+    if (!Equations::replaceAt(doc, position, dlg.latex(), dlg.pointSize(), dlg.style(), &position, dlg.number())) {
         statusBar()->showMessage(QStringLiteral("The equation could not be changed."), 5000);
         return;
     }
@@ -2830,7 +2848,8 @@ void MainWindow::editEquation(int position)
     m_editor->setFocus();
 }
 
-bool MainWindow::insertEquation(const QString &latex, qreal pointSize, Equation::Style style)
+bool MainWindow::insertEquation(const QString &latex, qreal pointSize, Equation::Style style,
+                                const Equations::Number &number)
 {
     if (!m_editor) {
         return false;
@@ -2839,7 +2858,7 @@ bool MainWindow::insertEquation(const QString &latex, qreal pointSize, Equation:
     if (m_markdownMode) {
         Equations::insertMarkdown(c, latex, style);
     } else if (!(style == Equation::Style::Inline ? Equations::insertInText(c, latex, pointSize)
-                                                  : Equations::insertDisplay(c, latex, pointSize))) {
+                                                  : Equations::insertDisplay(c, latex, pointSize, number))) {
         statusBar()->showMessage(QStringLiteral("The equation could not be inserted."), 5000);
         return false;
     }

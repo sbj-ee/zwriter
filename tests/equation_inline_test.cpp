@@ -347,7 +347,7 @@ void testFiles(const QString &dir)
     const Equation eq = Equation::parse(kFlat, 12, Equation::Style::Inline);
     const auto y = QRegularExpression(QStringLiteral("svg:y=\"(-[0-9.]+)pt\"")).match(xml);
     check(qAbs(-y.captured(1).toDouble() - (eq.size().height() - eq.descent())) < 0.01, "F ODT: placed from the baseline", y.captured(1));
-    check(xml.count(QLatin1String("draw:style-name=\"zwEquationInText\"")) == 8 && xml.count(QLatin1String("style:name=\"zwEquationInText\"")) == 1,
+    check(xml.count(QLatin1String("draw:style-name=\"zwEquation\"")) == 8 && xml.count(QLatin1String("style:name=\"zwEquation\"")) == 1,
           "F ODT: its style");
 
     // LibreOffice puts an empty paragraph into each picture.

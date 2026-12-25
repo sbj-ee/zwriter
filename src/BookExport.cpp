@@ -9,6 +9,7 @@
 #include "Captions.hpp"
 #include "DocumentIo.hpp"
 #include "EquationMarkdown.hpp"
+#include "EquationObjects.hpp"
 #include "ParagraphStyles.hpp"
 
 #include <QBuffer>
@@ -97,6 +98,7 @@ bool loadChapter(const BookManifest &book, int i, const Options &o, const QFont 
         }
         b = prev;
     }
+    Equations::renumber(d, book.chapterNumber(i));
     if (o.figureNumbers) {
         Captions::renumber(d, book.chapterNumber(i));
     } else {
@@ -566,12 +568,19 @@ QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QL
                     bool code = false)
 {
     QString out;
+    const QString number = Images::equationNumber(b);
+    if (!number.isEmpty()) { // floats to the right margin; the tabs are left out
+        out = QStringLiteral("<span class=\"equation-number\">%1</span>").arg(esc(number));
+    }
     for (auto it = b.begin(); !it.atEnd(); ++it) {
         const QTextFragment f = it.fragment();
         if (!f.isValid()) {
             continue;
         }
         const QTextCharFormat cf = f.charFormat();
+        if (!number.isEmpty() && !cf.isImageFormat()) {
+            continue;
+        }
         if (cf.isImageFormat()) {
             QImage img = imageOf(d.resource(QTextDocument::ImageResource, QUrl(cf.toImageFormat().name())));
             if (img.isNull()) {
@@ -754,7 +763,7 @@ QString chapterXhtml(const QTextDocument &d, const QString &title, int chapter, 
                 if (ParagraphStyles::isCodeBlock(cb.blockFormat())) {
                     return QStringLiteral("<pre><code>%1</code></pre>").arg(inlineXhtml(d, cb, chapter, images, true));
                 }
-                const QString pc = css->classFor(cb);
+                const QString pc = Images::equationNumber(cb).isEmpty() ? css->classFor(cb) : QStringLiteral("equation");
                 const QString content = inlineXhtml(d, cb, chapter, images);
                 return pc.isEmpty() ? QStringLiteral("<p>%1</p>").arg(content)
                                     : QStringLiteral("<p class=\"%1\">%2</p>").arg(pc, content);
@@ -807,7 +816,8 @@ QString chapterXhtml(const QTextDocument &d, const QString &title, int chapter, 
             }
             continue;
         }
-        QString cls = Captions::isCaption(b) ? QStringLiteral("caption") : QString();
+        QString cls = Captions::isCaption(b) ? QStringLiteral("caption")
+                      : Images::equationNumber(b).isEmpty() ? QString() : QStringLiteral("equation");
         const QString pc = css->classFor(b);
         if (!pc.isEmpty()) {
             cls = cls.isEmpty() ? pc : cls + QLatin1Char(' ') + pc;
@@ -943,6 +953,8 @@ bool writeEpub(const BookManifest &book, const Options &options, const QString &
         "th { font-weight: bold; text-align: left; }\n"
         "td p, th p { margin: 0; }\n"
         ".caption { text-align: center; font-style: italic; }\n"
+        "p.equation { text-align: center; }\n"
+        ".equation-number { float: right; }\n"
         "pre { font-family: monospace; font-size: 0.9em; line-height: 1.3; white-space: pre-wrap;\n"
         "      background: #eeeeee; background: rgba(128, 128, 128, 0.13);\n"
         "      margin: 0 0 0.8em 0; padding: 0.4em 0.6em; }\n"

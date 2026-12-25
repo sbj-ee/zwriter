@@ -25,13 +25,17 @@
 #include <QUrl>
 #include <QVariant>
 
+#include <cmath>
+
 namespace Images {
 
 namespace {
 constexpr const char *kSeqProperty = "zwriter_imageSeq";
 // PNG text fields of an equation.
 constexpr const char *kLatexKey = "zwriter-latex"; // percent-encoded UTF-8
-constexpr const char *kLayoutKey = "zwriter-equation"; // "pointSize width height [descent]", in pt
+constexpr const char *kLayoutKey = "zwriter-equation"; // "pointSize width height [descent]", in pt. The descent is
+// negative for an equation on a line of its own; " own" follows if its number
+// is the user's
 }
 
 bool isDecodable(const QByteArray &data)
@@ -98,7 +102,10 @@ void setEquationSource(QImage *image, const EquationSource &source)
                          .arg(source.sizePt.width(), 0, 'f', 4)
                          .arg(source.sizePt.height(), 0, 'f', 4);
     if (source.descentPt >= 0.0) {
-        layout += QStringLiteral(" %1").arg(source.descentPt, 0, 'f', 4);
+        layout += QStringLiteral(" %1").arg(source.inText ? source.descentPt : -source.descentPt, 0, 'f', 4);
+        if (source.ownNumber) {
+            layout += QStringLiteral(" own");
+        }
     }
     image->setText(QString::fromLatin1(kLayoutKey), layout);
 }
@@ -140,8 +147,10 @@ EquationSource equationSource(const QTextDocument *doc, const QString &name)
     out.sizePt = size;
     bool number = false;
     const qreal descent = n.value(3).toDouble(&number);
-    if (number && descent >= 0.0 && descent <= size.height()) {
-        out.descentPt = descent;
+    if (number && qAbs(descent) <= size.height()) {
+        out.descentPt = qAbs(descent);
+        out.inText = descent > 0.0;
+        out.ownNumber = n.value(4) == QLatin1String("own");
     }
     return out;
 }
@@ -191,6 +200,8 @@ void adoptEquations(QTextDocument *doc, int from, int to, bool fromFile)
         add.setProperty(PointSizeProperty, s.pointSize);
         if (s.descentPt >= 0.0) {
             add.setProperty(DepthProperty, s.descentPt / s.sizePt.height());
+            add.setProperty(InTextProperty, s.inText);
+            add.setProperty(OwnNumberProperty, s.ownNumber);
             alignInText(&add, f);
         }
         c.setPosition(pos);
@@ -201,7 +212,7 @@ void adoptEquations(QTextDocument *doc, int from, int to, bool fromFile)
 
 void alignInText(QTextImageFormat *format, const QTextCharFormat &present)
 {
-    if (!isInText(*format)) {
+    if (!format->hasProperty(DepthProperty)) {
         return;
     }
     // On the baseline the line gets no room below it for the picture. That is
@@ -234,7 +245,7 @@ InTextPictures::~InTextPictures() = default;
 
 static bool standsInLine(const QTextDocument *doc, const QTextFormat &format)
 {
-    return isInText(format) && wrapOf(doc, format.toCharFormat()) == Wrap::Inline
+    return format.hasProperty(DepthProperty) && wrapOf(doc, format.toCharFormat()) == Wrap::Inline
            && format.doubleProperty(QTextFormat::ImageHeight) > 0;
 }
 
@@ -286,6 +297,65 @@ void layOutInText(QTextDocument *doc)
     if (!dynamic_cast<InTextPictures *>(now)) {
         layout->registerHandler(QTextFormat::ImageObject, new InTextPictures(layout, now));
     }
+}
+
+QString equationNumber(const QTextBlock &block)
+{
+    static const QRegularExpression re(QStringLiteral("^\\t\\x{FFFC}\\t(\\([^()\\t\\x{FFFC}]{1,20}\\))$"));
+    const QRegularExpressionMatch m = re.match(block.text());
+    if (!m.hasMatch() || !formatAt(block.document(), block.position() + 1).hasProperty(LatexProperty)) {
+        return QString();
+    }
+    return m.captured(1);
+}
+
+void placeEquationNumbers(QTextDocument *doc)
+{
+    // Changing a format would throw away what can be redone.
+    if (doc->isRedoAvailable()) {
+        return;
+    }
+    QList<QPair<int, QTextBlockFormat>> changes;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        const QString number = equationNumber(b);
+        if (number.isEmpty()) {
+            continue;
+        }
+        doc->documentLayout()->blockBoundingRect(b); // lays it out
+        qreal width = b.layout()->lineCount() > 0 ? b.layout()->lineAt(0).width() : 0.0;
+        if (width <= 1.0 || width > 10000.0) {
+            width = columnWidth(doc) - b.blockFormat().leftMargin() - b.blockFormat().rightMargin();
+        }
+        const QTextImageFormat f = formatAt(doc, b.position() + 1).toImageFormat();
+        const QFont font = formatAt(doc, b.position() + 3).font().resolve(doc->defaultFont());
+        const QFontMetricsF metrics(font);
+        const qreal room = width - metrics.horizontalAdvance(number) - metrics.averageCharWidth(); // up to the number
+        const qreal left = qMax(1.0, qMin((width - f.width()) / 2.0, room - f.width()));
+        const QList<QTextOption::Tab> tabs{QTextOption::Tab(std::floor(left), QTextOption::LeftTab),
+                                           QTextOption::Tab(std::floor(width) - 1.0, QTextOption::RightTab)};
+        if (b.blockFormat().tabPositions() != tabs) {
+            QTextBlockFormat bf;
+            bf.setTabPositions(tabs);
+            changes.append({b.position(), bf});
+        }
+    }
+    if (changes.isEmpty()) {
+        return;
+    }
+    const bool first = !doc->isUndoAvailable();
+    const bool modified = doc->isModified();
+    QTextCursor edit(doc);
+    first ? edit.beginEditBlock() : edit.joinPreviousEditBlock();
+    for (const auto &[position, bf] : std::as_const(changes)) {
+        QTextCursor c(doc);
+        c.setPosition(position);
+        c.mergeBlockFormat(bf);
+    }
+    edit.endEditBlock();
+    if (first && doc->isUndoRedoEnabled()) {
+        doc->clearUndoRedoStacks();
+    }
+    doc->setModified(modified);
 }
 
 bool formatKeepsImages(DocumentIo::Format format)
@@ -522,7 +592,7 @@ void applyImage(QTextCursor &selection, const QString &name, qreal width, qreal 
     selection.setPosition(at);
     selection.setPosition(at + 1, QTextCursor::KeepAnchor);
     if (own.propertyCount() > 0) {
-        if (wrap == Wrap::Inline && isInText(own)) {
+        if (wrap == Wrap::Inline && own.hasProperty(DepthProperty)) {
             QTextImageFormat f = selection.charFormat().toImageFormat();
             f.merge(own);
             alignInText(&f);
@@ -663,6 +733,13 @@ QString markdownInText(const QString &latex)
     return one.contains(dollar) ? QStringLiteral("$$%1$$").arg(one) : QStringLiteral("$%1$").arg(one);
 }
 
+static QString blankLineIfText(const QTextBlock &n)
+{
+    return n.isValid() && !n.text().trimmed().isEmpty() ? QStringLiteral("\n") : QString();
+}
+static QString blankLineBefore(const QTextBlock &b) { return blankLineIfText(b.previous()); }
+static QString blankLineAfter(const QTextBlock &b) { return blankLineIfText(b.next()); }
+
 // The Markdown for the equation at `position` of `doc`, or nothing if its LaTeX
 // can't be told from the $ around it.
 static QString equationInMarkdown(const QTextDocument *doc, int position, const EquationSource &source)
@@ -674,12 +751,18 @@ static QString equationInMarkdown(const QTextDocument *doc, int position, const 
         return QString();
     }
     const QTextBlock b = doc->findBlock(position);
-    if (source.descentPt >= 0.0 || b.text().trimmed().size() > 1) {
+    if (!equationNumber(b).isEmpty()) { // the caller takes the number's text away
+        // \tag{} is counted anew when read back, if it is a plain number;
+        // \tag*{} is a number as it stands, with its parentheses.
+        const QString number = equationNumber(b);
+        const QString tag = source.ownNumber ? QStringLiteral(" \\tag*{%1}").arg(number)
+                                             : QStringLiteral(" \\tag{%1}").arg(number.mid(1, number.size() - 2));
+        return blankLineBefore(b) + markdownEquation(latex + tag) + blankLineAfter(b);
+    }
+    if (source.inText || b.text().trimmed().size() > 1) {
         return markdownInText(latex);
     }
-    const auto text = [](const QTextBlock &n) { return n.isValid() && !n.text().trimmed().isEmpty(); };
-    return (text(b.previous()) ? QStringLiteral("\n") : QString()) + markdownEquation(latex)
-           + (text(b.next()) ? QStringLiteral("\n") : QString());
+    return blankLineBefore(b) + markdownEquation(latex) + blankLineAfter(b);
 }
 
 QTextDocument *withPicturesAsMarkdownLinks(const QTextDocument *doc, const QString &markdownPath,
@@ -729,6 +812,10 @@ QTextDocument *withPicturesAsMarkdownLinks(const QTextDocument *doc, const QStri
         QTextCursor c(copy);
         c.setPosition(l.first);
         c.setPosition(l.first + 1, QTextCursor::KeepAnchor);
+        if (!equationNumber(c.block()).isEmpty()) { // it is in the \tag{}
+            c.movePosition(QTextCursor::StartOfBlock);
+            c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        }
         c.insertText(l.second, QTextCharFormat());
     }
     if (message) {

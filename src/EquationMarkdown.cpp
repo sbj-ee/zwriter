@@ -4,6 +4,7 @@
 #include "EquationObjects.hpp"
 #include "MarkdownSyntax.hpp"
 
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -40,11 +41,19 @@ QList<MarkdownEquation> findInMarkdown(const QStringList &lines)
         if (close < 0 || close != body.size() - 2) {
             continue;
         }
-        const QString latex = body.left(close).trimmed();
+        QString latex = body.left(close);
+        static const QRegularExpression tag(QStringLiteral(R"(\\tag(\*?)\{([^{}]*)\})"));
+        static const QRegularExpression plain(QStringLiteral("^\\d+(?:\\.\\d+)?$"));
+        Number number;
+        if (const QRegularExpressionMatch m = tag.match(latex); m.hasMatch()) {
+            const bool automatic = m.capturedLength(1) == 0 && plain.match(m.captured(2).trimmed()).hasMatch();
+            number = automatic ? Number{Number::Automatic} : Number::fromText(m.captured(2));
+        }
+        latex = latex.remove(tag).trimmed();
         if (latex.isEmpty() || !Equation::parse(latex, 12).isValid()) {
             continue;
         }
-        out.append({i, last, latex});
+        out.append({i, last, latex, number});
         i = last;
     }
     return out;
@@ -144,8 +153,10 @@ int adoptMarkdownText(QTextDocument *doc, qreal pointSize, qreal maxWidth)
         const QTextBlock last = doc->findBlockByNumber(it->lastLine);
         QTextCursor c(doc->findBlockByNumber(it->firstLine));
         c.setPosition(last.position() + last.length() - 1, QTextCursor::KeepAnchor);
-        n += replaceWithDisplay(c, it->latex, pointSize, maxWidth) ? 1 : 0;
+        n += replaceWithDisplay(c, it->latex, pointSize, maxWidth, it->number) ? 1 : 0;
     }
+    renumber(doc, 0);
+    Images::placeEquationNumbers(doc);
     return n;
 }
 
@@ -191,10 +202,12 @@ void setMarkdown(QTextDocument *doc, const QString &markdown, qreal pointSize, q
         if (c.isNull()) {
             continue;
         }
-        if (c.block().text() != standIn(i) || !replaceWithDisplay(c, found.at(i).latex, pointSize, maxWidth)) {
+        if (c.block().text() != standIn(i) || !replaceWithDisplay(c, found.at(i).latex, pointSize, maxWidth, found.at(i).number)) {
             c.insertText(originals.at(i));
         }
     }
+    renumber(doc, 0);
+    Images::placeEquationNumbers(doc);
     for (int i = 0; i < inText.size(); ++i) {
         QTextCursor c = doc->find(inTextStandIn(i), 0, QTextDocument::FindCaseSensitively);
         if (!c.isNull() && !replaceWithInText(c, inText.at(i).second.latex, pointSize, maxWidth)) {

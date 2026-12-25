@@ -5,6 +5,8 @@
 // no digit right after them, so "$5 to $10" is text. Neither counts in code, or
 // when it can't be drawn: then the text stays as typed.
 // (Writing them is Images::withPicturesAsMarkdownLinks().)
+#include "EquationObjects.hpp"
+
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -17,6 +19,7 @@ struct MarkdownEquation {
     int firstLine = 0;
     int lastLine = 0;
     QString latex;
+    Number number; // from a \tag{}, which is not in `latex`; a plain number is automatic
 };
 // In the order of the lines. Only equations that can be drawn.
 QList<MarkdownEquation> findInMarkdown(const QStringList &lines);
