@@ -350,6 +350,19 @@ void testFiles(const QString &dir)
     check(xml.count(QLatin1String("draw:style-name=\"zwEquationInText\"")) == 8 && xml.count(QLatin1String("style:name=\"zwEquationInText\"")) == 1,
           "F ODT: its style");
 
+    // LibreOffice puts an empty paragraph into each picture.
+    ZipPackage::Package pkg;
+    pkg.read(odt, &err);
+    QString theirXml = xml;
+    theirXml.replace(QRegularExpression(QStringLiteral("(<draw:image[^>]*[^/>])\\s*/>")), QStringLiteral("\\1><text:p/></draw:image>"));
+    theirXml.replace(QLatin1String("></draw:image>"), QLatin1String("><text:p/></draw:image>"));
+    pkg.setMember(QStringLiteral("content.xml"), theirXml.toUtf8());
+    const QString theirOdt = dir + QStringLiteral("/theirs.odt");
+    QTextDocument theirDoc;
+    check(theirXml.count(QLatin1String("<text:p/></draw:image>")) >= 8 && pkg.write(theirOdt, &err) && DocumentIo::load(&theirDoc, theirOdt, &err)
+              && theirDoc.toPlainText() == doc.toPlainText(),
+          "F a paragraph inside a picture does not end the text's", theirDoc.toPlainText());
+
     const QString rtf = dir + QStringLiteral("/a.rtf");
     QTextDocument fromRtf;
     check(DocumentIo::save(&doc, rtf, DocumentIo::Format::Rtf, &err) && DocumentIo::load(&fromRtf, rtf, &err), "F RTF", err);
@@ -378,6 +391,7 @@ void testFiles(const QString &dir)
     }
     check(DocumentIo::load(&fromLo, dir + QStringLiteral("/lo/a.odt"), &err), "F LibreOffice's copy", err);
     compare(QStringLiteral("LibreOffice"), doc, fromLo);
+    check(fromLo.toPlainText() == doc.toPlainText(), "F LibreOffice: the text after a picture is there", fromLo.toPlainText());
     const QString theirs = QString::fromUtf8(member(dir + QStringLiteral("/lo/a.odt"), QStringLiteral("content.xml")));
     check(theirs.count(QRegularExpression(QStringLiteral("<draw:frame[^>]*svg:y=\"-0"))) == 8, "F LibreOffice understood the place");
 }

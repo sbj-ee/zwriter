@@ -20,6 +20,9 @@ Equations in a line of text.
   line, when the document is saved as ODT or RTF or is a chapter of an exported book; saving as
   Markdown writes it back. By Pandoc's rule there is no space just inside the `$` signs and no digit
   right after them, so "$5 to $10" stays text.
+- **Fixed: lost text.** In an ODT saved by LibreOffice, the text after a picture in the same
+  paragraph was dropped when zwriter opened the file. Earlier versions have this too, with any
+  picture. If you saved such a file again in zwriter, look for missing text there.
 - **Fixed:** the right edge of a slanted letter at the end of an equation, such as *V* or *Y*, could
   be cut off by a hair in the saved picture.
 - **Fixed:** text typed right after an equation on the same line took on the picture's format.

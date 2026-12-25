@@ -1952,6 +1952,11 @@ QString odtXmlToHtml(const QByteArray &xml, const QByteArray &stylesXml = QByteA
                     pHasContent = true;
                     frameDone = true;
                 }
+                // LibreOffice puts an empty <text:p/> in here. It is not a
+                // paragraph of the text: taken for one, it ended the
+                // paragraph the picture is in, and the text after it was lost.
+                reader.skipCurrentElement();
+                continue;
             }
         } else if (token == QXmlStreamReader::EndElement) {
             const QStringView name = reader.name();
