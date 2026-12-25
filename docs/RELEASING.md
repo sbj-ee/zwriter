@@ -12,7 +12,14 @@
 3. `.github/workflows/release.yml` builds and tests on Linux and macOS, packages
    `zwriter-X.Y.Z-Linux-amd64.deb` and `zwriter-X.Y.Z-Darwin.dmg`, writes `SHA256SUMS`,
    **signs it** with minisign (`SHA256SUMS.minisig`), checks that signature against the public
-   key in `src/UpdateSigningKey.cpp` at the tagged commit, and creates the GitHub Release.
+   key in `src/UpdateSigningKey.cpp` at the tagged commit (`tools/sign_sums.sh`), and creates
+   the GitHub Release.
+   The release is published **as soon as the Linux package is ready**. When the macOS job
+   finishes, it adds the `.dmg` and replaces `SHA256SUMS` and its signature with ones that list
+   both packages. GitHub often has no macOS runner free; the run then shows as failed and the
+   release has only the `.deb`. To add the `.dmg` later, open the run and choose **Re-run failed
+   jobs** (not "Re-run all jobs", which stops because the release exists). Until then a Mac that
+   checks for updates is told about the version but can't install it.
    Without the signing secrets, or with no public key in the source, the publish job stops
    and nothing is released.
    Do not also create the release by hand: the workflow does it, and a release without
