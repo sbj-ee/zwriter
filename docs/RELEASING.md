@@ -24,6 +24,19 @@
    and nothing is released.
    Do not also create the release by hand: the workflow does it, and a release without
    `SHA256SUMS.minisig` can never be installed by the in-app updater.
+4. Intel Macs: the same tag push also starts `Build macOS Intel` on `macos-15-intel`, which
+   builds `zwriter-X.Y.Z-Darwin-x86_64.dmg` and adds it to the release with a re-signed
+   `SHA256SUMS`. It never holds up the Linux or Apple Silicon packages. If it got no runner,
+   use **Re-run failed jobs**.
+   To add the Intel `.dmg` to a release published before this job existed (such as `v1.34.0`),
+   open **Actions → Release → Run workflow**, choose branch `main`, enter the tag, and leave
+   the platform at `intel-macos`. The workflow from `main` checks out that tag, builds it, and
+   attaches the `.dmg` to the existing release. It does not rebuild or replace the other
+   packages.
+   The jobs that add a package share one queue per release and rebuild `SHA256SUMS` from the
+   packages on the release, so one cannot drop another's entry.
+   Note: the in-app updater looks only for `zwriter-<version>-Darwin.dmg` (Apple Silicon), so
+   on an Intel Mac install updates by downloading the Intel `.dmg` from the release page.
 
 ## Signing key
 
