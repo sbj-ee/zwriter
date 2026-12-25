@@ -7,6 +7,17 @@
 # no macOS runner free. The macOS job then adds its .dmg, with a new SHA256SUMS
 # that lists both packages. If it got no runner, use "Re-run failed jobs".
 #
+# Intel Macs: a separate macos-15-intel job builds
+# zwriter-<version>-Darwin-x86_64.dmg and adds it the same way, without
+# blocking the Linux release or the Apple Silicon .dmg. Every job that adds a
+# package rebuilds SHA256SUMS from the packages on the release and runs in the
+# "release-assets-<tag>" concurrency group, so two of them can't overwrite
+# each other's entry (tools/release_add_package.sh).
+#
+# "Run workflow" (workflow_dispatch) on main adds the Intel .dmg to a release
+# that already exists, e.g. v1.34.0: it builds the tag's source with this
+# workflow from main and attaches the result to that release.
+#
 # In-app updater (Help > Check for Updates):
 #   Linux: downloads SHA256SUMS + .minisig (signature checked) + zwriter-<version>-Linux-amd64.deb,
 #          pkexec apt install
@@ -17,6 +28,19 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to add the Intel macOS .dmg to (e.g. v1.34.0)'
+        required: true
+        type: string
+      platform:
+        description: 'Package to build and attach'
+        required: true
+        type: choice
+        default: intel-macos
+        options:
+          - intel-macos
 
 # Least privilege: jobs get read-only contents unless they say otherwise.
 # Only publish writes (gh release create); the build jobs may mint an OIDC
@@ -25,10 +49,15 @@ permissions:
   contents: read
 
 # One release per tag at a time; a second run for the same tag waits, then
-# finds the release already published and stops (see the gate job).
+# finds the release already published and stops (see the gate job). A manual
+# run is keyed by the tag it attaches to.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
   cancel-in-progress: false
+
+env:
+  # The release being built: the pushed tag, or the tag chosen for a manual run.
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
 jobs:
   # GitHub can deliver the same tag push twice (v1.10.3 got two runs created
@@ -36,6 +65,7 @@ jobs:
   # Runs are serialised above; this gate makes the later one a no-op.
   gate:
     name: Check ${{ github.ref_name }} is not published yet
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -251,6 +281,11 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write # gh release upload
+    # One SHA256SUMS update per release at a time (shared with publish-macos-intel).
+    concurrency:
+      group: release-assets-${{ github.ref_name }}
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -260,34 +295,168 @@ jobs:
           name: zwriter-release-macos
           path: out
 
-      - name: Download Linux artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: zwriter-release-linux
-          path: linux
-
       - name: Install minisign
         run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
 
+      # Adds the .dmg, then rebuilds SHA256SUMS from every package on the
+      # release (so an Intel .dmg already attached stays listed) and re-signs.
       # Safe to re-run if it stops halfway: until the new SHA256SUMS and its
       # signature are both up, the app refuses to install rather than installing
       # something unverified.
-      - name: Sign combined SHA256SUMS, add .dmg to release
+      - name: Add .dmg to release, re-sign SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
         run: |
-          set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          deb="zwriter-${version}-Linux-amd64.deb"
-          dmg="zwriter-${version}-Darwin.dmg"
-          # The .deb as published, checked against this run's Linux checksum.
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$deb" --dir out
-          cat linux/SHA256SUMS.linux out/SHA256SUMS.macos > out/SHA256SUMS
-          cat out/SHA256SUMS
-          tools/sign_sums.sh out "$GITHUB_REF_NAME"
-          # The .dmg first, so SHA256SUMS never lists a file that isn't there.
-          gh release upload "$GITHUB_REF_NAME" "out/$dmg" --repo "$GITHUB_REPOSITORY" --clobber
-          gh release upload "$GITHUB_REF_NAME" out/SHA256SUMS out/SHA256SUMS.minisig \
-            --repo "$GITHUB_REPOSITORY" --clobber
+          tools/release_add_package.sh "$GITHUB_REF_NAME" "out/zwriter-${version}-Darwin.dmg"
+
+  # Intel Macs. Never needed by publish or publish-macos, so a queued or
+  # failed Intel runner holds up neither the Linux release nor the Apple
+  # Silicon .dmg. On a manual run the gate is skipped and the tag's source is
+  # built instead.
+  macos-intel:
+    name: Build macOS Intel ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    needs: gate
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'push' && needs.gate.outputs.publish == 'true') ||
+        (github.event_name == 'workflow_dispatch' && inputs.platform == 'intel-macos')
+      ) }}
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # Manual run: the workflow comes from the branch it was started on
+      # (main), the source from the requested tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
+
+      - name: Check the requested tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not a release tag: $RELEASE_TAG"
+            exit 1
+          fi
+          echo "Building $(git rev-parse HEAD) for $RELEASE_TAG"
+          git describe --tags --exact-match HEAD || true
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::error::Release $RELEASE_TAG does not exist. A manual run only adds the Intel .dmg to an existing release."
+              exit 1
+            fi
+          fi
+
+      - name: Install Qt + build tools (brew)
+        run: brew install qt cmake ninja hunspell libsodium pkg-config
+
+      # CMakeLists.txt defaults to arm64 on macOS; x86_64 on the command line wins.
+      # $(brew --prefix qt) is /usr/local/opt/qt on Intel. The deployment target
+      # stays the project's default (macOS 14.0), as for Apple Silicon.
+      - name: Configure x86_64
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+          echo "brew prefix: $(brew --prefix), qt: $(brew --prefix qt)"
+
+      - name: Tag must match project() VERSION
+        run: |
+          version=$(sed -n 's/.*CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt)
+          tag="${RELEASE_TAG#v}"
+          echo "tag=$RELEASE_TAG project=$version"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Tag $RELEASE_TAG does not match project(zwriter VERSION $version) in CMakeLists.txt"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      # CPack names the image zwriter-<version>-Darwin.dmg whatever the
+      # architecture (also in older tags), so rename it here.
+      - name: Package .dmg
+        run: |
+          set -euo pipefail
+          cd build
+          cpack -G DragNDrop
+          test -f "zwriter-${VERSION}-Darwin.dmg"
+          mv "zwriter-${VERSION}-Darwin.dmg" "zwriter-${VERSION}-Darwin-x86_64.dmg"
+          ls -la *.dmg
+
+      - name: Verify .dmg (x86_64 only, no Homebrew references, signature)
+        run: |
+          set -euo pipefail
+          dmg="build/zwriter-${VERSION}-Darwin-x86_64.dmg"
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          trap 'hdiutil detach "$mnt" -quiet || true' EXIT
+          test -d "$mnt/zwriter.app"
+          archs=$(lipo -archs "$mnt/zwriter.app/Contents/MacOS/zwriter")
+          echo "zwriter architectures: $archs"
+          [ "$archs" = x86_64 ]
+          tools/macos/check-bundle.sh "$mnt/zwriter.app"
+          codesign --verify --deep --strict --verbose=2 "$mnt/zwriter.app"
+
+      - name: Attest build provenance (.dmg)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: build/zwriter-*-Darwin-x86_64.dmg
+
+      - name: Upload Intel macOS artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zwriter-release-macos-intel
+          path: build/zwriter-*-Darwin-x86_64.dmg
+          if-no-files-found: error
+
+  publish-macos-intel:
+    name: Add Intel macOS package to ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    needs: [publish, macos-intel]
+    if: >-
+      ${{ !cancelled() && needs.macos-intel.result == 'success' && (
+        (github.event_name == 'push' && needs.publish.result == 'success') ||
+        github.event_name == 'workflow_dispatch'
+      ) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # gh release upload
+    # One SHA256SUMS update per release at a time (shared with publish-macos).
+    concurrency:
+      group: release-assets-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      # The workflow's own commit, not the tag: a manual run for an older tag
+      # (v1.34.0) needs this script and tools/sign_sums.sh, added after it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Intel macOS artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zwriter-release-macos-intel
+          path: out
+
+      - name: Install minisign
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+
+      - name: Add Intel .dmg to release, re-sign SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          tools/release_add_package.sh "$RELEASE_TAG" "out/zwriter-${version}-Darwin-x86_64.dmg"
