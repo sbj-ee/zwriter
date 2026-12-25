@@ -3,6 +3,21 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.34.0] — 2026-12-25
+
+Numbered equations.
+
+- **Numbered:** a checkbox in the equation window gives an equation on its own line a number at the
+  right margin, (1), or (2.1) in chapter 2 of a book. The equation stays centered. The numbers follow
+  the order of the equations and are updated as equations are added, moved or removed.
+- **Your own number:** type it in the box next to the checkbox, such as `3a`, `A.1` or `*`. It stays
+  as it is, and the automatic numbers do not count it. Changing (2) to (2b) in the document does the
+  same; a plain number of your own, such as 7, has to be set in the window.
+- **Kept** in ODT (also after LibreOffice saves the file), RTF, print, PDF and EPUB. In RTF files
+  LibreOffice shows the number slightly below the middle of a tall equation.
+- **Markdown:** the number is written as `\tag{…}` in the `$$…$$`, or `\tag*{(7)}` for a plain number
+  of your own, and both are read back.
+
 ## [1.33.0] — 2026-12-24
 
 Equations in a line of text.
