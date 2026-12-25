@@ -586,7 +586,13 @@ QString inlineXhtml(const QTextDocument &d, const QTextBlock &b, int chapter, QL
                 const qreal em = cf.toImageFormat().width() * 72.0 / PrintLayout::layoutDpi() / kBodyPt;
                 attributes = QStringLiteral(" alt=\"%1\"").arg(esc(latex.simplified()));
                 if (em > 0) {
-                    attributes += QStringLiteral(" style=\"width:%1em;height:auto;\"").arg(QString::number(em, 'f', 2));
+                    QString css = QStringLiteral("width:%1em;height:auto;").arg(QString::number(em, 'f', 2));
+                    if (Images::isInText(cf)) {
+                        const qreal below = em * cf.toImageFormat().height() / cf.toImageFormat().width()
+                                            * cf.doubleProperty(Images::DepthProperty);
+                        css += QStringLiteral("vertical-align:%1em;").arg(QString::number(-below, 'f', 3));
+                    }
+                    attributes += QStringLiteral(" style=\"%1\"").arg(css);
                 }
                 QImage onWhite(img.size(), QImage::Format_RGB32);
                 onWhite.fill(Qt::white);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Equation.hpp"
 #include "StyleFonts.hpp"
 
 #include "BookExport.hpp"
@@ -193,7 +194,7 @@ public:
     QAction *equationAction() const { return m_equationAction; }
     // Insert > Equation…: the editor window, then insertEquation().
     void showEquationDialog();
-    bool insertEquation(const QString &latex, qreal pointSize);
+    bool insertEquation(const QString &latex, qreal pointSize, Equation::Style style = Equation::Style::Display);
     // The same window for the equation at a document position (double click,
     // Edit Equation… in its context menu, Insert > Equation… with it selected).
     void editEquation(int position);

@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <exception>
+#include <utility>
 
 // Outside any namespace, as Q_INIT_RESOURCE requires: the fonts are in a static
 // library, where nothing else would register them.
@@ -80,6 +81,43 @@ QString message(const std::exception &e)
     return last.isEmpty() ? QCoreApplication::translate("Equation", "The equation is not complete") : last;
 }
 
+// How far the ink reaches out of the box left and right, in pt: slanted letters
+// such as V and f do. Looked at in a small drawing of the two edges.
+std::pair<qreal, qreal> overhang(tex::TeXRender &render, qreal width, qreal height, qreal pointSize)
+{
+    const qreal reach = pointSize / 2.0;
+    const qreal scale = qMin(48.0 / pointSize, 1000.0 / (height + 2 * reach)); // 48 px per em
+    const int cols = qMax(1, int(std::ceil(reach * scale)));
+    const int rows = qMax(1, int(std::ceil((height + 2 * reach) * scale)));
+    const auto columns = [&](qreal from) { // how many of `cols` from there have ink: first and last
+        QImage strip(cols, rows, QImage::Format_ARGB32_Premultiplied);
+        strip.fill(Qt::transparent);
+        QPainter p(&strip);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+        p.scale(scale, scale);
+        p.translate(-from, reach);
+        tex::Graphics2D_qt graphics(&p);
+        graphics.setColor(QColor(Qt::black).rgba());
+        render.draw(graphics);
+        p.end();
+        int first = cols;
+        int last = -1;
+        for (int y = 0; y < rows; ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(strip.constScanLine(y));
+            for (int x = 0; x < cols; ++x) {
+                if (qAlpha(line[x]) > 16) {
+                    first = qMin(first, x);
+                    last = qMax(last, x);
+                }
+            }
+        }
+        return std::pair(first, last);
+    };
+    const int left = cols - columns(-cols / scale).first;
+    const int right = columns(width).second + 1;
+    return {left / scale, right / scale};
+}
+
 } // namespace
 
 Equation Equation::parse(const QString &latex, qreal pointSize, Style style)
@@ -121,7 +159,11 @@ Equation Equation::parse(const QString &latex, qreal pointSize, Style style)
         return eq; // "{}", "\\,": nothing visible
     }
     eq.m_margin = pointSize / 8.0;
-    eq.m_size = QSizeF(w + 2 * eq.m_margin, ascent + descent + 2 * eq.m_margin);
+    const qreal least = style == Style::Display ? eq.m_margin : pointSize / 20.0;
+    const auto [left, right] = overhang(*layout->render, w, ascent + descent, pointSize);
+    const qreal clear = pointSize / 40.0;
+    eq.m_leftMargin = qMax(least, left + clear);
+    eq.m_size = QSizeF(w + eq.m_leftMargin + qMax(least, right + clear), ascent + descent + 2 * eq.m_margin);
     eq.m_descent = descent + eq.m_margin;
     eq.m_layout = std::move(layout);
     return eq;
@@ -134,7 +176,7 @@ void Equation::paint(QPainter *painter, const QPointF &topLeft, const QColor &co
     }
     painter->save();
     painter->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
-    painter->translate(topLeft + QPointF(m_margin, m_margin));
+    painter->translate(topLeft + QPointF(m_leftMargin, m_margin));
     tex::Graphics2D_qt graphics(painter);
     graphics.setColor(color.rgba());
     m_layout->render->draw(graphics);

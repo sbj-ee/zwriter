@@ -645,7 +645,8 @@ QString rtfPicture(const QTextDocument *doc, const QTextImageFormat &f)
     }
     qreal w = f.width() > 0 ? f.width() : img.width();
     qreal h = f.height() > 0 ? f.height() : img.height();
-    if (f.width() > 0 && !Images::equationSource(doc, f.name()).latex.isEmpty()) {
+    const Images::EquationSource equation = Images::equationSource(doc, f.name());
+    if (f.width() > 0 && !equation.latex.isEmpty()) {
         w *= 96.0 / PrintLayout::layoutDpi(); // sized like text, see patchFrames()
         h *= 96.0 / PrintLayout::layoutDpi();
     }
@@ -661,6 +662,10 @@ QString rtfPicture(const QTextDocument *doc, const QTextImageFormat &f)
         out += QLatin1Char('\n');
     }
     out += QLatin1Char('}');
+    if (equation.descentPt >= 0.0) { // in a line of text: lowered from the baseline, in half points
+        const int down = qRound(h * 72.0 / 96.0 * equation.descentPt / equation.sizePt.height() * 2.0);
+        out = QStringLiteral("{\\dn%1 %2}").arg(down).arg(out);
+    }
     return out;
 }
 
@@ -2679,14 +2684,17 @@ void patchTableStyles(OdfXml::Node &root)
 // An equation also gets its LaTeX as the frame's description (what a screen
 // reader says; zwriter reads it back from the PNG) and its true size: Qt takes
 // document px for 1/96 inch, but equations are sized like text, at layoutDpi().
+// One in a line of text is placed from the baseline (svg:y, negative is up).
 struct FrameInfo {
     Images::Wrap wrap = Images::Wrap::Inline;
     QString latex;
     QSizeF equationPt;
+    qreal abovePt = -1.0; // in a line of text: how far above the baseline it reaches
 };
 bool patchFrames(OdfXml::Node &root, const QList<FrameInfo> &frames)
 {
     bool anyFloat = false;
+    bool anyInText = false;
     int index = 0;
     OdfXml::forEachElement(root, [&](OdfXml::Node &n) {
         if (!n.isElement(QStringLiteral("draw:frame"))) {
@@ -2705,6 +2713,12 @@ bool patchFrames(OdfXml::Node &root, const QList<FrameInfo> &frames)
                 n.children.push_back(e);
             }
         }
+        if (w == Images::Wrap::Inline && !info.latex.isEmpty() && info.abovePt >= 0.0) {
+            anyInText = true;
+            n.setAttribute(QStringLiteral("svg:y"), QStringLiteral("%1pt").arg(-info.abovePt, 0, 'f', 3));
+            n.removeAttribute(QStringLiteral("draw:style-name"));
+            n.attributes.prepend({QStringLiteral("draw:style-name"), QStringLiteral("zwEquationInText")});
+        }
         if (w != Images::Wrap::Inline) {
             anyFloat = true;
             n.removeAttribute(QStringLiteral("text:anchor-type"));
@@ -2714,10 +2728,13 @@ bool patchFrames(OdfXml::Node &root, const QList<FrameInfo> &frames)
                                   w == Images::Wrap::Left ? QStringLiteral("zwImageLeft") : QStringLiteral("zwImageRight")});
         }
     });
-    if (!anyFloat) {
+    if (!anyFloat && !anyInText) {
         return true;
     }
-    const QString styles = QStringLiteral(
+    const QString inText = QStringLiteral(
+        "<style:style style:name=\"zwEquationInText\" style:family=\"graphic\">"
+        "<style:graphic-properties style:vertical-pos=\"from-top\" style:vertical-rel=\"baseline\"/></style:style>");
+    const QString floats = QStringLiteral(
         "<style:style style:name=\"zwImageLeft\" style:family=\"graphic\">"
         "<style:graphic-properties style:wrap=\"right\" style:number-wrapped-paragraphs=\"no-limit\" "
         "style:horizontal-pos=\"left\" style:horizontal-rel=\"paragraph\" style:vertical-pos=\"top\" "
@@ -2726,7 +2743,7 @@ bool patchFrames(OdfXml::Node &root, const QList<FrameInfo> &frames)
         "<style:graphic-properties style:wrap=\"left\" style:number-wrapped-paragraphs=\"no-limit\" "
         "style:horizontal-pos=\"right\" style:horizontal-rel=\"paragraph\" style:vertical-pos=\"top\" "
         "style:vertical-rel=\"paragraph\" fo:margin-left=\"0.25cm\" fo:margin-bottom=\"0.1cm\"/></style:style>");
-    return appendAutomaticStyles(root, styles, true);
+    return appendAutomaticStyles(root, (anyInText ? inText : QString()) + (anyFloat ? floats : QString()), true);
 }
 
 // zwriter's generated ToC as a real ODF table of contents: LibreOffice shows
@@ -2957,10 +2974,13 @@ bool patchOdtContent(QTextDocument *doc, ZipPackage::Package &pkg, QString *erro
             if (f.isImageFormat()) {
                 for (int k = 0; k < it.fragment().length(); ++k) {
                     const QTextImageFormat img = f.toImageFormat();
-                    FrameInfo info{Images::wrapOf(doc, f), Images::equationSource(doc, img.name()).latex, QSizeF()};
+                    const Images::EquationSource eq = Images::equationSource(doc, img.name());
+                    FrameInfo info{Images::wrapOf(doc, f), eq.latex, QSizeF()};
                     info.equationPt = QSizeF(img.width(), img.height()) * 72.0 / PrintLayout::layoutDpi();
                     if (info.equationPt.isEmpty()) {
                         info.latex.clear(); // a picture without a size: leave it to Qt
+                    } else if (eq.descentPt >= 0.0) {
+                        info.abovePt = info.equationPt.height() * (1.0 - eq.descentPt / eq.sizePt.height());
                     }
                     patchPictures = patchPictures || info.wrap != Images::Wrap::Inline || !info.latex.isEmpty();
                     frames << info;

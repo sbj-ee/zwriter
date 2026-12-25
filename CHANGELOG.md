@@ -3,6 +3,27 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.33.0] — 2026-12-24
+
+Equations in a line of text.
+
+- **In the text:** the equation window now has a choice, **On its own line** or **In the text**. In
+  the text, an equation sits on the baseline of its sentence, in LaTeX's compact form, and typing
+  goes on after it. The window starts with the one that suits where the caret is.
+- **Switch between the two:** open an equation and make the other choice. It moves out of its
+  sentence to a centered line, or into the sentence around that line, as one undo step.
+- **Line spacing:** letters and subscripts leave the lines as they are; a taller equation, such as a
+  fraction, gets only the room it needs.
+- **Print, PDF, EPUB and ODT** keep the position on the baseline, also in LibreOffice. RTF asks for
+  it too, but LibreOffice ignores that in RTF files and shows these equations slightly high.
+- **Markdown:** `$…$` on one line becomes an equation in the text, as `$$…$$` became one on its own
+  line, when the document is saved as ODT or RTF or is a chapter of an exported book; saving as
+  Markdown writes it back. By Pandoc's rule there is no space just inside the `$` signs and no digit
+  right after them, so "$5 to $10" stays text.
+- **Fixed:** the right edge of a slanted letter at the end of an equation, such as *V* or *Y*, could
+  be cut off by a hair in the saved picture.
+- **Fixed:** text typed right after an equation on the same line took on the picture's format.
+
 ## [1.32.0] — 2026-12-24
 
 Math equations.

@@ -5,12 +5,15 @@
 #include <QByteArray>
 #include <QHash>
 #include <QList>
-#include <QString>
-#include <QStringView>
+#include <QObject>
 #include <QSize>
 #include <QSizeF>
+#include <QString>
+#include <QStringView>
 #include <QTextCursor>
+#include <QTextFormat>
 #include <QTextImageFormat>
+#include <QTextObjectInterface>
 
 class QImage;
 class QTextDocument;
@@ -18,6 +21,8 @@ class QTextDocument;
 // Images in documents. An image is a QTextImageFormat in the text whose name is
 // a document image resource holding the file's original bytes (PNG stays PNG,
 // JPEG stays JPEG). ODT saves embed them in the package's Pictures/ folder.
+class QPainter;
+
 namespace Images {
 
 // True if `data` decodes as an image this build of Qt can read.
@@ -38,6 +43,7 @@ struct EquationSource {
     QString latex; // empty: not an equation
     qreal pointSize = 0.0;
     QSizeF sizePt; // as laid out, before any resizing by the user
+    qreal descentPt = -1.0; // in a line of text: how far below the baseline it reaches
 };
 void setEquationSource(QImage *image, const EquationSource &source);
 EquationSource equationSource(const QTextDocument *doc, const QString &name);
@@ -45,6 +51,43 @@ EquationSource equationSource(const QTextDocument *doc, const QString &name);
 // The same on the picture's format in the document.
 constexpr int LatexProperty = QTextFormat::UserProperty + 0x5F01;     // QString
 constexpr int PointSizeProperty = QTextFormat::UserProperty + 0x5F02; // qreal
+// Only on equations that belong in a line of text (Equation::Style::Inline):
+// the part of the height, 0 to 1, that is below the text's baseline.
+constexpr int DepthProperty = QTextFormat::UserProperty + 0x5F03; // qreal
+inline bool isInText(const QTextFormat &format) { return format.hasProperty(DepthProperty); }
+
+// Gives such an equation the vertical alignment InTextPictures needs for its
+// present size. To be called whenever the size changes. present: what `format`
+// is going to be merged into, if anything.
+void alignInText(QTextImageFormat *format, const QTextCharFormat &present = QTextCharFormat());
+
+// Puts equations in a line of text on its baseline. Qt can't: it stands a
+// picture on the baseline, or centres it, and versions differ in where. So this
+// handler asks Qt only for the room, and works out the place itself. Every
+// other picture goes to Qt's own handler. Needed wherever a document is laid
+// out to be seen: the editor (EquationPainter) and pages (layOutInText()).
+class InTextPictures : public QObject, public QTextObjectInterface
+{
+    Q_OBJECT
+    Q_INTERFACES(QTextObjectInterface)
+public:
+    InTextPictures(QObject *parent, QTextObjectInterface *pictures);
+    ~InTextPictures() override;
+
+    QSizeF intrinsicSize(QTextDocument *doc, int pos, const QTextFormat &format) override;
+    void drawObject(QPainter *painter, const QRectF &rect, QTextDocument *doc, int pos,
+                    const QTextFormat &format) override;
+
+protected:
+    // rect: where the whole picture goes.
+    virtual void paintPicture(QPainter *painter, const QRectF &rect, QTextDocument *doc, int pos,
+                              const QTextFormat &format);
+
+private:
+    QTextObjectInterface *m_pictures = nullptr;
+};
+// Installs one on a document that has none (parented to its layout).
+void layOutInText(QTextDocument *doc);
 
 // Marks the equations among the pictures in [from, to) (to < 0: the end) from
 // their PNGs, and undoes the rounding of their size to whole px. fromFile: the
@@ -117,10 +160,12 @@ QStringList unreferencedMarkdownAssets(const QString &markdownPath, const QStrin
 
 // An equation's LaTeX as display math: $$…$$, over several lines if it has them.
 QString markdownEquation(const QString &latex);
+// And for a line of text: $…$ on one line ($$…$$ if there is a $ in it).
+QString markdownInText(const QString &latex);
 
 // A rich document saved as Markdown: a copy of `doc` in which every picture
 // was copied into "<name>.assets/" and replaced by its ![alt](link). An equation
-// becomes its LaTeX instead: $$…$$ in a paragraph of its own, $…$ in a line of text. The
+// becomes its LaTeX instead: $$…$$ in a paragraph of its own, $…$ in the text. The
 // caller owns the copy. *message collects problems (pictures that failed).
 QTextDocument *withPicturesAsMarkdownLinks(const QTextDocument *doc, const QString &markdownPath,
                                            QString *message);

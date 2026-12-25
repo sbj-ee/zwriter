@@ -201,16 +201,16 @@ void testReplace()
     const QString latex = QStringLiteral("x^2");
     const QSizeF natural = Equation::parse(latex, 14.5).size() * PrintLayout::layoutDpi() / 72.0;
 
-    check(!Equations::replaceAt(&doc, positionOf(doc, 1), QStringLiteral("x^{"), 12) && !doc.isUndoAvailable(), "E a mistake changes nothing");
-    check(!Equations::replaceAt(&doc, positionOf(doc, 3), latex, 12) && !Equations::replaceAt(&doc, 0, latex, 12), "E only equations");
-    check(Equations::replaceAt(&doc, positionOf(doc, 1), latex, 14.5), "E replaces");
+    check(!Equations::replaceAt(&doc, positionOf(doc, 1), QStringLiteral("x^{"), 12, Equation::Style::Display) && !doc.isUndoAvailable(), "E a mistake changes nothing");
+    check(!Equations::replaceAt(&doc, positionOf(doc, 3), latex, 12, Equation::Style::Display) && !Equations::replaceAt(&doc, 0, latex, 12, Equation::Style::Display), "E only equations");
+    check(Equations::replaceAt(&doc, positionOf(doc, 1), latex, 14.5, Equation::Style::Display), "E replaces");
     const QTextImageFormat f = pictureAt(doc, 1);
     check(Equations::latexOf(f) == latex && doc.toPlainText() == text, "E in place");
     check(qAbs(f.width() / natural.width() - 3.0) < 0.1 && qAbs(f.height() / natural.height() - 3.0) < 0.1, "E keeps its scale",
           QStringLiteral("%1 %2").arg(f.width() / natural.width()).arg(f.height() / natural.height()));
     doc.undo();
     check(pictureAt(doc, 1).name() == resized.name() && sameSize(pictureAt(doc, 1), resized) && !doc.isUndoAvailable(), "E one undo step");
-    check(Equations::replaceAt(&doc, positionOf(doc, 2), latex, 14.5) && Images::wrapAt(&doc, positionOf(doc, 2)) == Images::Wrap::Right
+    check(Equations::replaceAt(&doc, positionOf(doc, 2), latex, 14.5, Equation::Style::Display) && Images::wrapAt(&doc, positionOf(doc, 2)) == Images::Wrap::Right
               && sameSize(pictureAt(doc, 2), [&] { QTextImageFormat n; n.setWidth(natural.width()); n.setHeight(natural.height()); return n; }()),
           "E keeps its wrap, at the natural size");
 
@@ -219,7 +219,7 @@ void testReplace()
     narrow.setPageSize(QSizeF(200, 1000));
     QTextCursor c(&narrow);
     Equations::insertDisplay(c, QStringLiteral("a+").repeated(50) + QLatin1Char('a'), 14.5);
-    Equations::replaceAt(&narrow, 0, latex, 14.5);
+    Equations::replaceAt(&narrow, 0, latex, 14.5, Equation::Style::Display);
     check(qAbs(pictureAt(narrow, 0).width() - natural.width()) < 0.02, "E not shrunk any more", QString::number(pictureAt(narrow, 0).width()));
 }
 

@@ -17,6 +17,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QShortcut>
@@ -504,6 +505,16 @@ EquationDialog::EquationDialog(const ThemeColors &colors, QWidget *parent)
     m_sizeLabel->setBuddy(m_size);
     bottom->addWidget(m_sizeLabel);
     bottom->addWidget(m_size);
+    bottom->addSpacing(16);
+    m_ownLine = new QRadioButton(QStringLiteral("On its own &line"), this);
+    m_ownLine->setObjectName(QStringLiteral("equationOwnLine"));
+    m_ownLine->setToolTip(QStringLiteral("Centered between paragraphs, in full size"));
+    m_ownLine->setChecked(true);
+    m_inText = new QRadioButton(QStringLiteral("In the &text"), this);
+    m_inText->setObjectName(QStringLiteral("equationInText"));
+    m_inText->setToolTip(QStringLiteral("Part of the sentence, in a compact form"));
+    bottom->addWidget(m_ownLine);
+    bottom->addWidget(m_inText);
     bottom->addStretch(1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
     m_insert = buttons->addButton(QStringLiteral("&Insert"), QDialogButtonBox::AcceptRole);
@@ -521,6 +532,7 @@ EquationDialog::EquationDialog(const ThemeColors &colors, QWidget *parent)
     connect(m_edit, &EquationEdit::submitted, this, &EquationDialog::accept);
     connect(m_edit, &QPlainTextEdit::textChanged, this, &EquationDialog::refresh);
     connect(m_size, &QDoubleSpinBox::valueChanged, this, &EquationDialog::refresh);
+    connect(m_inText, &QRadioButton::toggled, this, &EquationDialog::refresh);
 
     resize(720, 600);
     refresh();
@@ -578,7 +590,7 @@ QWidget *EquationDialog::buildPalette(const ThemeColors &colors)
 void EquationDialog::refresh()
 {
     const QString source = latex();
-    const Equation eq = Equation::parse(source, m_size->value());
+    const Equation eq = Equation::parse(source, m_size->value(), style());
     const bool unfilled = source.contains(EquationEdit::kSlot);
     m_insert->setEnabled(eq.isValid() && !unfilled);
     if (source.isEmpty()) {
@@ -612,6 +624,16 @@ QString EquationDialog::latex() const { return Equations::normalized(m_edit->toP
 void EquationDialog::setPointSize(qreal pt) { m_size->setValue(pt); }
 
 qreal EquationDialog::pointSize() const { return m_size->value(); }
+
+void EquationDialog::setStyle(Equation::Style style)
+{
+    (style == Equation::Style::Inline ? m_inText : m_ownLine)->setChecked(true);
+}
+
+Equation::Style EquationDialog::style() const
+{
+    return m_inText->isChecked() ? Equation::Style::Inline : Equation::Style::Display;
+}
 
 void EquationDialog::setEditing()
 {

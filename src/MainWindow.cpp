@@ -2796,8 +2796,9 @@ void MainWindow::showEquationDialog()
         pt = m_editor->document()->defaultFont().pointSizeF();
     }
     dlg.setPointSize(pt > 0 ? pt : qreal(kDefaultBodyPointSize));
+    dlg.setStyle(Equations::isInSentence(selection) ? Equation::Style::Inline : Equation::Style::Display);
     if (dlg.exec() == QDialog::Accepted) {
-        insertEquation(dlg.latex(), dlg.pointSize());
+        insertEquation(dlg.latex(), dlg.pointSize(), dlg.style());
     }
 }
 
@@ -2813,11 +2814,13 @@ void MainWindow::editEquation(int position)
     EquationDialog dlg(Theme::colors(m_themeId), this);
     dlg.setEditing();
     dlg.setPointSize(pt);
+    dlg.setStyle(Equations::styleOf(f));
     dlg.setLatex(latex);
-    if (dlg.exec() != QDialog::Accepted || (dlg.latex() == latex && qFuzzyCompare(dlg.pointSize(), pt))) {
+    if (dlg.exec() != QDialog::Accepted
+        || (dlg.latex() == latex && qFuzzyCompare(dlg.pointSize(), pt) && dlg.style() == Equations::styleOf(f))) {
         return;
     }
-    if (!Equations::replaceAt(doc, position, dlg.latex(), dlg.pointSize())) {
+    if (!Equations::replaceAt(doc, position, dlg.latex(), dlg.pointSize(), dlg.style(), &position)) {
         statusBar()->showMessage(QStringLiteral("The equation could not be changed."), 5000);
         return;
     }
@@ -2827,15 +2830,16 @@ void MainWindow::editEquation(int position)
     m_editor->setFocus();
 }
 
-bool MainWindow::insertEquation(const QString &latex, qreal pointSize)
+bool MainWindow::insertEquation(const QString &latex, qreal pointSize, Equation::Style style)
 {
     if (!m_editor) {
         return false;
     }
     QTextCursor c = m_editor->textCursor();
     if (m_markdownMode) {
-        Equations::insertMarkdown(c, latex);
-    } else if (!Equations::insertDisplay(c, latex, pointSize)) {
+        Equations::insertMarkdown(c, latex, style);
+    } else if (!(style == Equation::Style::Inline ? Equations::insertInText(c, latex, pointSize)
+                                                  : Equations::insertDisplay(c, latex, pointSize))) {
         statusBar()->showMessage(QStringLiteral("The equation could not be inserted."), 5000);
         return false;
     }
@@ -3021,6 +3025,11 @@ void MainWindow::showImageProperties(int position)
 
 void MainWindow::onCursorMoved()
 {
+    // Typing next to an equation is text, not more of the picture's format.
+    const QTextCursor caret = m_editor->textCursor();
+    if (!m_markdownMode && !caret.hasSelection() && !Equations::latexOf(caret.charFormat()).isEmpty()) {
+        m_editor->setCurrentCharFormat(Equations::textFormatAt(caret));
+    }
     syncFormatActions();
     centerCaret();
     updateFocusHighlight();

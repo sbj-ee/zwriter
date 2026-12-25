@@ -3,6 +3,7 @@
 // buttons for people who don't know the LaTeX by heart. A button's template has
 // □ where something is to be filled in: the first is selected, Tab goes to the
 // next. Typing \al offers \alpha, \aleph …
+#include "Equation.hpp"
 #include "Theme.hpp"
 
 #include <QDialog>
@@ -14,6 +15,7 @@ class QCompleter;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
+class QRadioButton;
 class QToolButton;
 class QWidget;
 
@@ -78,6 +80,9 @@ public:
     QString latex() const; // normalized
     void setPointSize(qreal pt);
     qreal pointSize() const;
+    // On a line of its own, or in the text; the preview shows it that way.
+    void setStyle(Equation::Style style);
+    Equation::Style style() const;
     // Changing an equation that is in the document, rather than adding one.
     void setEditing();
     // A Markdown document stores only the LaTeX, so there is no size to choose.
@@ -102,6 +107,8 @@ private:
     QLabel *m_message = nullptr;
     QLabel *m_sizeLabel = nullptr;
     QDoubleSpinBox *m_size = nullptr;
+    QRadioButton *m_ownLine = nullptr;
+    QRadioButton *m_inText = nullptr;
     QPushButton *m_insert = nullptr;
     QString m_initial;
     bool m_editing = false;

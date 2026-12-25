@@ -3050,6 +3050,8 @@ void testEquation()
         }
         seen = true;
         QApplication::processEvents();
+        check(dlg->style() == Equation::Style::Inline, "Q in a sentence it starts with 'In the text'");
+        dlg->setStyle(Equation::Style::Display);
         dlg->setLatex(latex);
         if (!shots.isEmpty()) {
             QDir().mkpath(shots);
@@ -3166,6 +3168,47 @@ void testEquation()
               && qAbs(equation().width() - pictures.constFirst().width()) < 0.01,
           "Q back to ODT: an equation of the same size", ed->toPlainText());
     const QString txt = dir.filePath(QStringLiteral("eq.txt"));
+    const QString mixed = dir.filePath(QStringLiteral("mixed.md"));
+    {
+        QFile f(mixed);
+        f.open(QIODevice::WriteOnly);
+        f.write("The current $i_D$ and $\\frac{a}{b}$ cost $5 to $10.\n");
+    }
+    const QString mixedOdt = dir.filePath(QStringLiteral("mixed.odt"));
+    check(w.openPathForTest(mixed) && w.saveToPathForTest(mixedOdt) && ed->toPlainText().startsWith(QStringLiteral("The current \uFFFC and \uFFFC cost $5 to $10.")),
+          "Q $…$ in Markdown becomes an equation in the text", ed->toPlainText());
+    {
+        // Typed on after it, moved to its own line in the window, and back.
+        QTextCursor c(ed->document());
+        c.setPosition(int(ed->toPlainText().indexOf(QChar(0xFFFC))) + 1);
+        ed->setTextCursor(c);
+        QTest::keyClicks(ed, QStringLiteral("xy"));
+        const QTextCharFormat typed = Images::formatAt(ed->document(), c.position());
+        check(!typed.isImageFormat() && !Images::isInText(typed) && typed.verticalAlignment() == QTextCharFormat::AlignNormal
+                  && !typed.hasProperty(QTextFormat::ImageName),
+              "Q typing after it is plain text", ed->toPlainText());
+        ed->undo();
+        const QString before = ed->toPlainText();
+        const auto flip = [&](Equation::Style to) {
+            QTimer::singleShot(50, &w, [&, to] {
+                auto *dlg = qobject_cast<EquationDialog *>(QApplication::activeModalWidget());
+                if (dlg) {
+                    check(dlg->style() != to, "Q the window shows where it is");
+                    dlg->setStyle(to);
+                    dlg->accept();
+                }
+            });
+            w.editEquation(int(ed->toPlainText().indexOf(QChar(0xFFFC))));
+        };
+        if (!shots.isEmpty()) {
+            w.grab().save(shots + QStringLiteral("/equation-in-text.png"));
+            w.exportPdfTo(shots + QStringLiteral("/equation-in-text.pdf"));
+        }
+        flip(Equation::Style::Display);
+        check(ed->toPlainText().startsWith(QStringLiteral("The current\n\uFFFC\nand ")), "Q to a line of its own", ed->toPlainText());
+        flip(Equation::Style::Inline);
+        check(ed->toPlainText() == before, "Q and back into the text", ed->toPlainText());
+    }
     check(w.openPathForTest(md) && w.saveToPathForTest(txt) && ed->toPlainText().contains(QStringLiteral("$$%1$$").arg(latex)),
           "Q Markdown to TXT keeps the text", ed->toPlainText());
 }

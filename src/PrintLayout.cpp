@@ -1,4 +1,5 @@
 #include "PrintLayout.hpp"
+#include "Images.hpp"
 #include "Scripts.hpp"
 #include "AnnotationMarks.hpp"
 
@@ -118,6 +119,7 @@ PageMetrics pageMetrics(const Page &page)
 void preparePages(QTextDocument *doc, const Page &page)
 {
     const PageMetrics m = pageMetrics(page);
+    Images::layOutInText(doc); // before it is laid out
     doc->setDocumentMargin(0);
     doc->setPageSize(m.pagePx);
     QTextFrameFormat fmt = doc->rootFrame()->frameFormat();

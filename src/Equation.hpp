@@ -38,7 +38,8 @@ public:
     bool isValid() const { return m_layout && m_error.isEmpty(); }
     QString error() const { return m_error; }               // one line, "" if none
 
-    // Includes a small margin, as glyphs can reach out of their boxes.
+    // Includes a small margin, as glyphs can reach out of their boxes. Inline,
+    // it is as narrow as they allow left and right, where the text's spaces are.
     QSizeF size() const { return m_size; }
     // How far the bottom edge is below the text baseline.
     qreal descent() const { return m_descent; }
@@ -54,6 +55,7 @@ private:
     std::shared_ptr<const Layout> m_layout;
     QString m_error;
     QSizeF m_size;
-    qreal m_margin = 0.0;
+    qreal m_margin = 0.0;     // above and below
+    qreal m_leftMargin = 0.0;
     qreal m_descent = 0.0;
 };

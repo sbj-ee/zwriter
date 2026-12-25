@@ -256,6 +256,27 @@ int main(int argc, char **argv)
     check(x.descent() < 2.0 && frac.descent() > 6.0 && frac.descent() < frac.size().height(), QStringLiteral("G descent below the baseline"),
           QStringLiteral("x %1, fraction %2 of %3").arg(x.descent()).arg(frac.descent()).arg(frac.size().height()));
     check(small.size().height() < frac.size().height(), QStringLiteral("G inline style is more compact"));
+    // Inline the sides are narrow: no letter, and no sample, may touch them.
+    QStringList touching;
+    QStringList sources;
+    for (const Sample &s : kSamples) {
+        sources << QString::fromUtf8(s.latex);
+    }
+    for (char c = 'A'; c <= 'z'; ++c) {
+        if (QChar::fromLatin1(c).isLetter()) {
+            sources << QString(QLatin1Char(c)) << QStringLiteral("\\mathcal{%1}").arg(QLatin1Char(c)) << QStringLiteral("\\hat{%1}").arg(QLatin1Char(c));
+        }
+    }
+    for (const QString &source : std::as_const(sources)) {
+        const QImage img = Equation::parse(source, 12, Equation::Style::Inline).toImage(300, Qt::black, Qt::white);
+        for (int y = 0; y < img.height(); ++y) {
+            if (qGray(img.pixel(0, y)) < 128 || qGray(img.pixel(img.width() - 1, y)) < 128) {
+                touching << source;
+                break;
+            }
+        }
+    }
+    check(touching.isEmpty(), QStringLiteral("G inline, nothing is cut off at the sides"), touching.join(QLatin1Char('|')));
     const QImage at600 = frac.toImage(600);
     check(std::abs(at600.width() / 600.0 * 72.0 - frac.size().width()) < 0.2 && std::abs(at600.dotsPerMeterX() * 0.0254 - 600) < 1,
           QStringLiteral("G the image has its physical size"));

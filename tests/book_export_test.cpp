@@ -166,6 +166,8 @@ int main(int argc, char **argv)
         c.insertBlock(QTextBlockFormat(), QTextCharFormat());
         c.insertText(QStringLiteral("The lift of a wing:"));
         check(Equations::insertDisplay(c, kLift, 12), "setup: equation");
+        c.insertText(QStringLiteral("where the density is "));
+        check(Equations::insertInText(c, QStringLiteral("\\rho_0"), 12), "setup: equation in the text");
         QString err;
         const bool saved = DocumentIo::save(&d, dir + QStringLiteral("/02 Birds.odt"), DocumentIo::Format::Odt, &err);
         check(saved, "setup: ODT chapter saved", err);
@@ -336,7 +338,7 @@ int main(int argc, char **argv)
     {
         // Q: $$…$$ in a Markdown chapter is an equation in the book.
         const QString folder = tmp.path() + QStringLiteral("/Math");
-        write(folder + QStringLiteral("/01 Math.md"), "# Math\n\nIt costs $5.\n\n$$\n\\sin^2 x_1 +\n\\cos^2 x_1 = 1\n$$\n\nEnd.\n");
+        write(folder + QStringLiteral("/01 Math.md"), "# Math\n\nIt costs $5.\n\nThe angle $x_1$ and $\\frac{a}{b}$ here.\n\n$$\n\\sin^2 x_1 +\n\\cos^2 x_1 = 1\n$$\n\nEnd.\n");
         const BookManifest math = BookManifest::fromFolder(folder);
         const QString file = tmp.path() + QStringLiteral("/math.epub");
         check(BookExport::writeEpub(math, opt, file, &err), "Q EPUB of a Markdown chapter", err);
@@ -346,7 +348,15 @@ int main(int argc, char **argv)
               "Q its equation is a picture", ch1.right(400));
         const BookExport::Result joined = BookExport::build(math, opt, pageOf(layout), font);
         const QList<QTextImageFormat> pictures = Images::imageFormats(joined.doc.get());
-        check(pictures.size() == 1 && !Equations::latexOf(pictures.constFirst()).isEmpty(), "Q also in the joined book (PDF, print)");
+        check(pictures.size() == 3 && !Equations::latexOf(pictures.constLast()).isEmpty() && !Images::isInText(pictures.constLast()),
+              "Q also in the joined book (PDF, print)");
+        check(Images::isInText(pictures.value(0)) && Images::isInText(pictures.value(1))
+                  && pictures.value(1).verticalAlignment() == QTextCharFormat::AlignMiddle,
+              "Q and $…$ in its line");
+        // On the baseline: lowered by its depth, in em.
+        const Equation x1 = Equation::parse(QStringLiteral("x_1"), 12, Equation::Style::Inline);
+        const auto low = QRegularExpression(QStringLiteral("The angle <img [^>]*alt=\"x_1\" style=\"width:[0-9.]+em;height:auto;vertical-align:-([0-9.]+)em;\"/> and <img ")).match(ch1);
+        check(qAbs(low.captured(1).toDouble() - x1.descent() / 12.0) < 0.01, "Q $…$ in the EPUB stands on the baseline", ch1);
     }
     const QString nav = member(epub, QStringLiteral("OEBPS/nav.xhtml"));
     check(nav.contains(QLatin1String("epub:type=\"toc\"")) && nav.contains(QLatin1String("1. Harbor"))

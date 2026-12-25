@@ -231,7 +231,7 @@ void testInsert()
         QTextDocument doc(text);
         QTextCursor c(&doc);
         c.setPosition(at);
-        Equations::insertMarkdown(c, latex);
+        Equations::insertMarkdown(c, latex, Equation::Style::Display);
         return doc.toPlainText();
     };
     check(markdown(QString(), 0) == QStringLiteral("$$\\frac{a}{b}$$"), "D Markdown: $$…$$");

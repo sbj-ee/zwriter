@@ -17,7 +17,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.32.0 LANGUAGES CXX)
+project(zwriter VERSION 1.33.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -450,6 +450,31 @@ if(ZWRITER_BUILD_TESTS)
   target_link_libraries(equation_markdown_test PRIVATE Qt6::Gui zwriter_equation)
   add_test(NAME equation_markdown COMMAND equation_markdown_test)
   set_tests_properties(equation_markdown PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  # Equations in a line of text: on the baseline, in files, $...$.
+  add_executable(equation_inline_test
+    tests/equation_inline_test.cpp
+    src/TableColumns.cpp
+    src/BookExport.cpp
+    src/BookManifest.cpp
+    src/Captions.cpp
+    src/DocumentIo.cpp
+    src/Annotations.cpp
+    src/Images.cpp
+    src/ParagraphStyles.cpp
+    src/Scripts.cpp
+    src/StyleFonts.cpp
+    src/Alignment.cpp
+    src/PrintLayout.cpp
+    src/EquationMarkdown.cpp
+    src/EquationObjects.cpp
+    src/EquationObjects.hpp
+    src/MarkdownSyntax.cpp
+  )
+  target_include_directories(equation_inline_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(equation_inline_test PRIVATE Qt6::Widgets Qt6::PrintSupport zwriter_equation)
+  add_test(NAME equation_inline COMMAND equation_inline_test)
+  set_tests_properties(equation_inline PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   # Images in documents: ODT pictures round trip, LibreOffice-shaped frames.
   add_executable(images_test

@@ -2,6 +2,10 @@
 
 #include "PrintLayout.hpp"
 
+#include <QTextLayout>
+#include <QPainter>
+#include <QFontMetrics>
+#include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
@@ -27,7 +31,7 @@ namespace {
 constexpr const char *kSeqProperty = "zwriter_imageSeq";
 // PNG text fields of an equation.
 constexpr const char *kLatexKey = "zwriter-latex"; // percent-encoded UTF-8
-constexpr const char *kLayoutKey = "zwriter-equation"; // "pointSize width height", in pt
+constexpr const char *kLayoutKey = "zwriter-equation"; // "pointSize width height [descent]", in pt
 }
 
 bool isDecodable(const QByteArray &data)
@@ -89,10 +93,14 @@ void setEquationSource(QImage *image, const EquationSource &source)
 {
     // Encoded: Qt collapses line breaks and spaces in PNG text.
     image->setText(QString::fromLatin1(kLatexKey), QString::fromLatin1(QUrl::toPercentEncoding(source.latex)));
-    image->setText(QString::fromLatin1(kLayoutKey), QStringLiteral("%1 %2 %3")
-                                                       .arg(source.pointSize)
-                                                       .arg(source.sizePt.width(), 0, 'f', 4)
-                                                       .arg(source.sizePt.height(), 0, 'f', 4));
+    QString layout = QStringLiteral("%1 %2 %3")
+                         .arg(source.pointSize)
+                         .arg(source.sizePt.width(), 0, 'f', 4)
+                         .arg(source.sizePt.height(), 0, 'f', 4);
+    if (source.descentPt >= 0.0) {
+        layout += QStringLiteral(" %1").arg(source.descentPt, 0, 'f', 4);
+    }
+    image->setText(QString::fromLatin1(kLayoutKey), layout);
 }
 
 EquationSource equationSource(const QTextDocument *doc, const QString &name)
@@ -130,6 +138,11 @@ EquationSource equationSource(const QTextDocument *doc, const QString &name)
     out.latex = QUrl::fromPercentEncoding(latex.toLatin1());
     out.pointSize = pt;
     out.sizePt = size;
+    bool number = false;
+    const qreal descent = n.value(3).toDouble(&number);
+    if (number && descent >= 0.0 && descent <= size.height()) {
+        out.descentPt = descent;
+    }
     return out;
 }
 
@@ -176,9 +189,102 @@ void adoptEquations(QTextDocument *doc, int from, int to, bool fromFile)
         add.setHeight(h);
         add.setProperty(LatexProperty, s.latex);
         add.setProperty(PointSizeProperty, s.pointSize);
+        if (s.descentPt >= 0.0) {
+            add.setProperty(DepthProperty, s.descentPt / s.sizePt.height());
+            alignInText(&add, f);
+        }
         c.setPosition(pos);
         c.setPosition(pos + 1, QTextCursor::KeepAnchor);
         c.mergeCharFormat(add);
+    }
+}
+
+void alignInText(QTextImageFormat *format, const QTextCharFormat &present)
+{
+    if (!isInText(*format)) {
+        return;
+    }
+    // On the baseline the line gets no room below it for the picture. That is
+    // fine for the depth of a subscript, and keeps the lines evenly spaced.
+    constexpr qreal kFits = 0.25 + 0.125; // em, with the equation's margin
+    const qreal em = format->doubleProperty(PointSizeProperty) * PrintLayout::layoutDpi() / 72.0;
+    const bool fits = format->height() * format->doubleProperty(DepthProperty) <= kFits * em;
+    format->setVerticalAlignment(fits ? QTextCharFormat::AlignNormal : QTextCharFormat::AlignMiddle);
+    // Centred, it gets (h + x) / 2 above and (h - x) / 2 below the baseline (see
+    // intrinsicSize()). A font whose x is right for this equation makes that
+    // exactly its own height and depth. The font has no other effect: in px, so
+    // that the character's font size is still the text's.
+    const qreal x = format->height() * (1.0 - 2.0 * format->doubleProperty(DepthProperty));
+    QTextCharFormat whole = present;
+    whole.merge(*format);
+    QFont probe = whole.font();
+    probe.setPixelSize(200);
+    const qreal ratio = QFontMetricsF(probe).xHeight() / 200.0;
+    const qreal px = fits || ratio <= 0.0 ? em : 2.0 * x / ratio;
+    format->setProperty(QTextFormat::FontPixelSize, qBound(1, qRound(px), 1000));
+}
+
+InTextPictures::InTextPictures(QObject *parent, QTextObjectInterface *pictures)
+    : QObject(parent)
+    , m_pictures(pictures)
+{
+}
+
+InTextPictures::~InTextPictures() = default;
+
+static bool standsInLine(const QTextDocument *doc, const QTextFormat &format)
+{
+    return isInText(format) && wrapOf(doc, format.toCharFormat()) == Wrap::Inline
+           && format.doubleProperty(QTextFormat::ImageHeight) > 0;
+}
+
+QSizeF InTextPictures::intrinsicSize(QTextDocument *doc, int pos, const QTextFormat &format)
+{
+    const QSizeF size = m_pictures ? m_pictures->intrinsicSize(doc, pos, format) : QSizeF();
+    if (!standsInLine(doc, format)) {
+        return size;
+    }
+    const qreal below = size.height() * format.doubleProperty(DepthProperty);
+    const qreal above = size.height() - below;
+    const QTextCharFormat f = format.toCharFormat();
+    if (f.verticalAlignment() != QTextCharFormat::AlignMiddle) {
+        return QSizeF(size.width(), above);
+    }
+    // Qt gives a centred picture of height h (h + x) / 2 above the baseline and
+    // (h - x) / 2 below it, x being half the height of an "x" of its font: as
+    // near to the equation's own as alignInText() could make it.
+    const qreal x = QFontMetrics(f.font()).xHeight() / 2.0;
+    return QSizeF(size.width(), qMax(2 * above - x, 2 * below + x));
+}
+
+void InTextPictures::drawObject(QPainter *painter, const QRectF &rect, QTextDocument *doc, int pos,
+                                const QTextFormat &format)
+{
+    QRectF place = rect;
+    const QTextBlock b = doc->findBlock(pos);
+    const QTextLine line = b.isValid() && b.layout() ? b.layout()->lineForTextPosition(pos - b.position()) : QTextLine();
+    if (standsInLine(doc, format) && line.isValid()) {
+        const qreal height = m_pictures ? m_pictures->intrinsicSize(doc, pos, format).height() : rect.height();
+        const qreal baseline = doc->documentLayout()->blockBoundingRect(b).top() + line.y() + line.ascent();
+        place = QRectF(rect.left(), baseline - height * (1.0 - format.doubleProperty(DepthProperty)), rect.width(), height);
+    }
+    paintPicture(painter, place, doc, pos, format);
+}
+
+void InTextPictures::paintPicture(QPainter *painter, const QRectF &rect, QTextDocument *doc, int pos,
+                                  const QTextFormat &format)
+{
+    if (m_pictures) {
+        m_pictures->drawObject(painter, rect, doc, pos, format);
+    }
+}
+
+void layOutInText(QTextDocument *doc)
+{
+    QAbstractTextDocumentLayout *layout = doc->documentLayout();
+    QTextObjectInterface *now = layout->handlerForObject(QTextFormat::ImageObject);
+    if (!dynamic_cast<InTextPictures *>(now)) {
+        layout->registerHandler(QTextFormat::ImageObject, new InTextPictures(layout, now));
     }
 }
 
@@ -416,6 +522,13 @@ void applyImage(QTextCursor &selection, const QString &name, qreal width, qreal 
     selection.setPosition(at);
     selection.setPosition(at + 1, QTextCursor::KeepAnchor);
     if (own.propertyCount() > 0) {
+        if (wrap == Wrap::Inline && isInText(own)) {
+            QTextImageFormat f = selection.charFormat().toImageFormat();
+            f.merge(own);
+            alignInText(&f);
+            own.setVerticalAlignment(f.verticalAlignment());
+            own.setProperty(QTextFormat::FontPixelSize, f.property(QTextFormat::FontPixelSize));
+        }
         selection.mergeCharFormat(own);
     }
     selection.endEditBlock();
@@ -534,20 +647,35 @@ QString markdownEquation(const QString &latex)
     return latex.contains(QLatin1Char('\n')) ? QStringLiteral("$$\n%1\n$$").arg(latex) : QStringLiteral("$$%1$$").arg(latex);
 }
 
+QString markdownInText(const QString &latex)
+{
+    // One line. A comment would swallow what follows it.
+    static const QRegularExpression comment(QStringLiteral(R"((?<!\\)((?:\\\\)*)%.*$)"));
+    static const QRegularExpression dollar(QStringLiteral(R"((?<!\\)\$)"));
+    QStringList parts;
+    for (QString line : latex.split(QLatin1Char('\n'))) {
+        const QString part = line.replace(comment, QStringLiteral("\\1")).trimmed();
+        if (!part.isEmpty()) {
+            parts << part;
+        }
+    }
+    const QString one = parts.join(QLatin1Char(' '));
+    return one.contains(dollar) ? QStringLiteral("$$%1$$").arg(one) : QStringLiteral("$%1$").arg(one);
+}
+
 // The Markdown for the equation at `position` of `doc`, or nothing if its LaTeX
 // can't be told from the $ around it.
-static QString equationInMarkdown(const QTextDocument *doc, int position, const QString &source)
+static QString equationInMarkdown(const QTextDocument *doc, int position, const EquationSource &source)
 {
-    QStringList lines = source.split(QLatin1Char('\n'));
+    QStringList lines = source.latex.split(QLatin1Char('\n'));
     lines.removeIf([](const QString &l) { return l.trimmed().isEmpty(); }); // a blank line would end it
     const QString latex = lines.join(QLatin1Char('\n'));
     if (latex.isEmpty() || latex.contains(QLatin1String("$$"))) {
         return QString();
     }
     const QTextBlock b = doc->findBlock(position);
-    if (b.text().trimmed().size() > 1) {
-        static const QRegularExpression dollar(QStringLiteral(R"((?<!\\)\$)"));
-        return latex.contains(dollar) ? QStringLiteral("$$%1$$").arg(latex) : QStringLiteral("$%1$").arg(latex.trimmed());
+    if (source.descentPt >= 0.0 || b.text().trimmed().size() > 1) {
+        return markdownInText(latex);
     }
     const auto text = [](const QTextBlock &n) { return n.isValid() && !n.text().trimmed().isEmpty(); };
     return (text(b.previous()) ? QStringLiteral("\n") : QString()) + markdownEquation(latex)
@@ -577,7 +705,7 @@ QTextDocument *withPicturesAsMarkdownLinks(const QTextDocument *doc, const QStri
     QList<QPair<int, QString>> links;
     // Copy in document order so image-001 is the first picture.
     for (auto it = pictures.crbegin(); it != pictures.crend(); ++it) {
-        const QString math = equationInMarkdown(copy, it->first, equationSource(doc, it->second).latex);
+        const QString math = equationInMarkdown(copy, it->first, equationSource(doc, it->second));
         if (!math.isEmpty()) {
             links.prepend({it->first, math});
             continue;
