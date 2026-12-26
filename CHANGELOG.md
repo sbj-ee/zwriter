@@ -3,6 +3,22 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.35.0] — 2026-12-26
+
+Preferences in the Edit menu.
+
+- **Edit → Preferences…** (on macOS **zwriter → Preferences…**, `Cmd+,`) now holds the settings
+  that were toggles in the **View** menu, in two groups. **Typing & Proofing:** Symbol Autocomplete,
+  Math Auto-Replace, Spell Check, Smart Quotes & Dashes. **App Behavior:** Restore Cursor Position,
+  Typewriter Key Sounds, and Choose Library Folder…, which shows the current library folder.
+  The comment author stays in the dialog.
+- Changes apply at once, as clicking the menu items did, and are saved under the same settings keys
+  as before, so your existing choices carry over.
+- `Ctrl+Shift+K` still turns typewriter key sounds on and off. The View menu keeps Full Page, Fit Page
+  to Width, zoom, Ruler, Page Guides, Typewriter Scroll, Focus Mode, Focus Scope, Theme, Always Show
+  Toolbar, Markdown Preview, Outline, Show Comments, Library Sidebar, Book Sidebar and Full Screen.
+- On Linux, Preferences has no shortcut, because `Ctrl+,` is Subscript.
+
 ## [1.34.0] — 2026-12-25
 
 Numbered equations.

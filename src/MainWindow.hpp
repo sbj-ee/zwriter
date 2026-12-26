@@ -35,6 +35,7 @@ class QAction;
 class QTimer;
 class QKeyEvent;
 class QMenu;
+class PreferencesDialog;
 class QPrinter;
 class QPageLayout;
 class QFontComboBox;
@@ -624,6 +625,7 @@ private:
     QAction *m_insertCommentAction = nullptr;
     QAction *m_showCommentsAction = nullptr;
     QAction *m_preferencesAction = nullptr;
+    QPointer<PreferencesDialog> m_preferencesDialog; // Edit > Preferences (non-modal)
     bool m_showComments = true; // view/showComments
     QAction *m_outlineAction = nullptr;
     QAction *m_moveSectionUpAction = nullptr;

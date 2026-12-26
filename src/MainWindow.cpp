@@ -34,6 +34,7 @@
 #include "PreviewPane.hpp"
 #include "PrintLayout.hpp"
 #include "PropertiesDialog.hpp"
+#include "PreferencesDialog.hpp"
 #include "TypewriterSounds.hpp"
 #include "UpdateManager.hpp"
 #include "version.hpp"
@@ -394,6 +395,9 @@ MainWindow::MainWindow(QWidget *parent)
         m_book->setRootPath(m_library->rootPath());
         saveLibrarySettings();
         syncViewActions();
+        if (m_preferencesDialog) {
+            m_preferencesDialog->setLibraryPath(m_library->rootPath());
+        }
     });
     connect(m_library, &LibrarySidebar::fileActivated, this, [this](const QString &path) {
         if (m_currentPath.isEmpty() || QFileInfo(path) != QFileInfo(m_currentPath)) {
@@ -993,6 +997,9 @@ void MainWindow::buildEditMenu()
     m_preferencesAction = m_editMenu->addAction(QStringLiteral("Pre&ferences…"));
     m_preferencesAction->setObjectName(QStringLiteral("editPreferences"));
     m_preferencesAction->setMenuRole(QAction::PreferencesRole);
+    // QKeySequence::Preferences is Cmd+, on macOS and empty on Linux, where
+    // Ctrl+, is Subscript, so Linux opens Preferences from the Edit menu.
+    m_preferencesAction->setShortcut(QKeySequence::Preferences);
     connect(m_preferencesAction, &QAction::triggered, this, &MainWindow::showPreferences);
 
     // Outline editing: sections move and change level as a whole, in rich
@@ -1454,8 +1461,6 @@ void MainWindow::buildViewMenu()
             m_ruler->setVisible(on && !m_markdownMode);
         }
     });
-    m_viewMenu->addAction(m_symbolAutocompleteAction);
-    m_viewMenu->addAction(m_mathReplaceAction);
     m_pageGuidesAction = m_viewMenu->addAction(QStringLiteral("Page &Guides"));
     m_pageGuidesAction->setObjectName(QStringLiteral("viewPageGuides"));
     m_pageGuidesAction->setCheckable(true);
@@ -1464,7 +1469,8 @@ void MainWindow::buildViewMenu()
     m_pageGuidesAction->setToolTip(QStringLiteral("Toggle page margin guides (Ctrl+Alt+G)"));
     connect(m_pageGuidesAction, &QAction::triggered, this, &MainWindow::togglePageGuides);
     // 1.24.0: reopened files put the caret back where it was.
-    m_restoreCursorAction = m_viewMenu->addAction(QStringLiteral("Restore &Cursor Position"));
+    // Moved to Edit > Preferences (App Behavior); the action stays for its state.
+    m_restoreCursorAction = new QAction(QStringLiteral("Restore &Cursor Position"), this);
     m_restoreCursorAction->setObjectName(QStringLiteral("viewRestoreCursor"));
     m_restoreCursorAction->setCheckable(true);
     m_restoreCursorAction->setChecked(QSettings().value(QStringLiteral("cursors/restore"), true).toBool());
@@ -1503,22 +1509,24 @@ void MainWindow::buildViewMenu()
     connect(m_focusSentenceAction, &QAction::triggered, this,
             &MainWindow::setFocusScopeSentence);
 
-    m_keySoundsAction = m_viewMenu->addAction(QStringLiteral("Typewriter Key S&ounds"));
+    // Moved to Edit > Preferences (App Behavior); the action stays on the
+    // window so Ctrl+Shift+K keeps working.
+    m_keySoundsAction = new QAction(QStringLiteral("Typewriter Key S&ounds"), this);
     m_keySoundsAction->setCheckable(true);
     m_keySoundsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K));
     m_keySoundsAction->setToolTip(
         QStringLiteral("Play typewriter key clicks while typing (Ctrl+Shift+K, default off)"));
     connect(m_keySoundsAction, &QAction::triggered, this, &MainWindow::toggleKeySounds);
 
-    m_viewMenu->addSeparator();
-
-    m_spellCheckAction = m_viewMenu->addAction(QStringLiteral("Spe&ll Check"));
+    // Spell Check and Smart Quotes & Dashes moved to Edit > Preferences
+    // (Typing & Proofing).
+    m_spellCheckAction = new QAction(QStringLiteral("Spe&ll Check"), this);
     m_spellCheckAction->setCheckable(true);
     m_spellCheckAction->setToolTip(
         QStringLiteral("Underline misspellings (Hunspell en_US); right-click for suggestions"));
     connect(m_spellCheckAction, &QAction::triggered, this, &MainWindow::toggleSpellCheck);
 
-    m_smartQuotesAction = m_viewMenu->addAction(QStringLiteral("Smart &Quotes && Dashes"));
+    m_smartQuotesAction = new QAction(QStringLiteral("Smart &Quotes && Dashes"), this);
     m_smartQuotesAction->setCheckable(true);
     m_smartQuotesAction->setToolTip(
         QStringLiteral("Curly quotes and em/en dashes from ASCII while typing (default off)"));
@@ -1585,7 +1593,8 @@ void MainWindow::buildViewMenu()
         QStringLiteral("Show the .md / .txt files of your library folder (Ctrl+Shift+L)"));
     connect(m_libraryAction, &QAction::triggered, this, &MainWindow::toggleLibrary);
 
-    m_chooseLibraryAction = m_viewMenu->addAction(QStringLiteral("Choose Library &Folder…"));
+    // Moved to Edit > Preferences (App Behavior).
+    m_chooseLibraryAction = new QAction(QStringLiteral("Choose Library &Folder…"), this);
     connect(m_chooseLibraryAction, &QAction::triggered, this, &MainWindow::chooseLibraryFolder);
 
     m_bookAction = m_viewMenu->addAction(QStringLiteral("Boo&k Sidebar"));
@@ -1604,6 +1613,8 @@ void MainWindow::buildViewMenu()
     for (QAction *a : {m_typewriterScrollAction, m_focusModeAction, m_fullPageViewAction,
                        m_fitPageWidthAction, m_zoomInAction, m_zoomOutAction, m_zoomResetAction,
                        m_pageGuidesAction, m_keySoundsAction, fullscreenAct,
+                       m_symbolAutocompleteAction, m_mathReplaceAction, m_spellCheckAction,
+                       m_smartQuotesAction, m_restoreCursorAction,
                        m_previewAction, m_outlineAction, m_libraryAction, m_bookAction}) {
         addAction(a);
     }
@@ -2056,27 +2067,30 @@ QString MainWindow::insertComment(const QString &text)
 
 void MainWindow::showPreferences()
 {
-    QDialog dlg(this);
-    dlg.setWindowTitle(QStringLiteral("Preferences"));
-    auto *form = new QFormLayout(&dlg);
-    auto *author = new QLineEdit(&dlg);
-    author->setObjectName(QStringLiteral("prefCommentAuthor"));
-    author->setPlaceholderText(CommentsPane::defaultAuthor());
-    const QString current = QSettings().value(CommentsPane::authorSettingsKey()).toString();
-    author->setText(current);
-    form->addRow(QStringLiteral("Comment author:"), author);
-    auto *hint = new QLabel(QStringLiteral("Written into new comments and replies. Leave empty to use your account name (%1).")
-                                .arg(CommentsPane::defaultAuthor()),
-                            &dlg);
-    hint->setWordWrap(true);
-    form->addRow(hint);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    form->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    if (dlg.exec() == QDialog::Accepted) {
-        CommentsPane::setAuthor(author->text());
+    if (m_preferencesDialog) {
+        m_preferencesDialog->show();
+        m_preferencesDialog->raise();
+        m_preferencesDialog->activateWindow();
+        return;
     }
+    PreferencesDialog::Actions actions;
+    actions.symbolAutocomplete = m_symbolAutocompleteAction;
+    actions.mathReplace = m_mathReplaceAction;
+    actions.spellCheck = m_spellCheckAction;
+    actions.smartQuotes = m_smartQuotesAction;
+    actions.restoreCursor = m_restoreCursorAction;
+    actions.keySounds = m_keySoundsAction;
+    actions.chooseLibraryFolder = m_chooseLibraryAction;
+    syncViewActions();
+    // Not modal: Choose Library Folder… opens the library's own folder chooser,
+    // which is modal to the main window and must stay usable, exactly as when
+    // it was opened from the View menu.
+    auto *dlg = new PreferencesDialog(actions, m_library ? m_library->rootPath() : QString(), this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose, true);
+    m_preferencesDialog = dlg;
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
 }
 
 void MainWindow::toggleOutline()

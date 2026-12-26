@@ -33,6 +33,9 @@
 #include "MainWindow.hpp"
 #include "OutlineDraftDialog.hpp"
 #include <QMenu>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QGroupBox>
 #include <QClipboard>
 #include <QMimeData>
 #include <QTextBlock>
@@ -6386,6 +6389,293 @@ void testListItemSpacing(const QString &dir)
     }
 }
 
+
+// PR (1.35.0): Edit > Preferences holds the settings that were View menu toggles.
+void testPreferencesDialog(const QString &dir)
+{
+    const QStringList keys = {QStringLiteral("symbols/autocomplete"), QStringLiteral("symbols/autoReplace"),
+                              QStringLiteral("view/spellCheck"), QStringLiteral("view/smartQuotes"),
+                              QStringLiteral("cursors/restore"), QStringLiteral("view/keySounds"),
+                              QStringLiteral("library/rootPath"), CommentsPane::authorSettingsKey()};
+    for (const QString &k : keys) {
+        QSettings().remove(k);
+    }
+    QSettings().sync();
+
+    auto menuByTitle = [](MainWindow &w, const QString &title) -> QMenu * {
+        for (QAction *a : w.menuBar()->actions()) {
+            if (a->menu() && a->text() == title) {
+                return a->menu();
+            }
+        }
+        return nullptr;
+    };
+    auto labels = [](QMenu *m) {
+        QStringList out;
+        for (QAction *a : m->actions()) {
+            out << (a->isSeparator() ? QStringLiteral("---") : a->text());
+        }
+        return out;
+    };
+
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QApplication::processEvents();
+
+    QMenu *view = menuByTitle(w, QStringLiteral("&View"));
+    QMenu *edit = menuByTitle(w, QStringLiteral("&Edit"));
+    check(view && edit, "PR View and Edit menus found");
+    if (!view || !edit) {
+        return;
+    }
+    const QStringList viewLabels = labels(view);
+    std::printf("      View menu: %s\n", qPrintable(viewLabels.join(QStringLiteral(" | "))));
+    const QStringList moved = {QStringLiteral("Symbol &Autocomplete (\\alpha → α)"),
+                               QStringLiteral("&Math Auto-Replace (>= → ≥)"),
+                               QStringLiteral("Spe&ll Check"),
+                               QStringLiteral("Smart &Quotes && Dashes"),
+                               QStringLiteral("Restore &Cursor Position"),
+                               QStringLiteral("Typewriter Key S&ounds"),
+                               QStringLiteral("Choose Library &Folder…")};
+    for (const QString &m : moved) {
+        check(!viewLabels.contains(m), "PR moved item is no longer in View: " + m);
+    }
+    const QStringList kept = {QStringLiteral("Full &Page"), QStringLiteral("Fit Page to &Width"),
+                              QStringLiteral("Zoom &In"), QStringLiteral("Zoom &Out"),
+                              QStringLiteral("&Actual Size"), QStringLiteral("&Ruler"),
+                              QStringLiteral("Page &Guides"), QStringLiteral("&Typewriter Scroll"),
+                              QStringLiteral("&Focus Mode"), QStringLiteral("Focus &Scope"),
+                              QStringLiteral("Th&eme"), QStringLiteral("Always Show Tool&bar\tEsc"),
+                              QStringLiteral("Markdown Pre&view"), QStringLiteral("&Outline"),
+                              QStringLiteral("Show &Comments"), QStringLiteral("Li&brary Sidebar"),
+                              QStringLiteral("Boo&k Sidebar"), QStringLiteral("Full Sc&reen")};
+    for (const QString &k : kept) {
+        check(viewLabels.contains(k), "PR kept item is still in View: " + k);
+    }
+    check(viewLabels.size() == kept.size() + 4, "PR View has exactly the kept items and 4 separators",
+          QString::number(viewLabels.size()));
+    bool sepOk = !viewLabels.isEmpty() && viewLabels.first() != QLatin1String("---")
+                 && viewLabels.last() != QLatin1String("---");
+    for (int i = 1; i < viewLabels.size(); ++i) {
+        sepOk = sepOk && !(viewLabels.at(i) == QLatin1String("---") && viewLabels.at(i - 1) == QLatin1String("---"));
+    }
+    check(sepOk, "PR View has no leading, trailing or doubled separators");
+
+    QAction *prefs = w.findChild<QAction *>(QStringLiteral("editPreferences"));
+    check(prefs && edit->actions().contains(prefs), "PR Edit contains Preferences…");
+    check(prefs && prefs->menuRole() == QAction::PreferencesRole,
+          "PR Preferences… has PreferencesRole (macOS: zwriter > Preferences…)");
+    check(prefs && prefs->shortcut() == QKeySequence(QKeySequence::Preferences),
+          "PR Preferences… uses QKeySequence::Preferences (Cmd+, on macOS)",
+          prefs ? prefs->shortcut().toString() : QString());
+    check(prefs && !prefs->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_Comma)),
+          "PR Preferences… does not take Ctrl+, (Subscript on Linux)");
+
+    // The key sounds action stays on the window with Ctrl+Shift+K.
+    QAction *sounds = nullptr;
+    for (QAction *a : w.actions()) {
+        if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)) {
+            sounds = a;
+        }
+    }
+    check(sounds && sounds->text() == QStringLiteral("Typewriter Key S&ounds"),
+          "PR the key sounds action with Ctrl+Shift+K is still on the window");
+
+    prefs->trigger();
+    QApplication::processEvents();
+    auto *dlg = w.findChild<QDialog *>(QStringLiteral("preferencesDialog"));
+    check(dlg && dlg->isVisible(), "PR Edit > Preferences… opens the Preferences dialog");
+    if (!dlg) {
+        return;
+    }
+    check(!dlg->isModal(), "PR the dialog is not modal, so Choose Library Folder… can open its chooser");
+    prefs->trigger();
+    QApplication::processEvents();
+    check(w.findChildren<QDialog *>(QStringLiteral("preferencesDialog")).size() == 1,
+          "PR opening Preferences again reuses the same dialog");
+
+    struct Item {
+        const char *box;
+        const char *key;
+        bool def;
+    };
+    const QList<Item> items = {{"prefSymbolAutocomplete", "symbols/autocomplete", true},
+                               {"prefMathReplace", "symbols/autoReplace", true},
+                               {"prefSpellCheck", "view/spellCheck", true},
+                               {"prefSmartQuotes", "view/smartQuotes", false},
+                               {"prefRestoreCursor", "cursors/restore", true},
+                               {"prefKeySounds", "view/keySounds", false}};
+    QList<QCheckBox *> boxes;
+    for (const Item &it : items) {
+        auto *b = dlg->findChild<QCheckBox *>(QLatin1String(it.box));
+        boxes << b;
+        check(b && b->isChecked() == it.def,
+              QStringLiteral("PR %1 shows the default (%2)").arg(QLatin1String(it.box), it.def ? "on" : "off"));
+    }
+    auto *typing = dlg->findChild<QGroupBox *>(QStringLiteral("prefTypingGroup"));
+    auto *behavior = dlg->findChild<QGroupBox *>(QStringLiteral("prefBehaviorGroup"));
+    check(typing && typing->title() == QLatin1String("Typing && Proofing"), "PR Typing & Proofing group");
+    check(behavior && behavior->title() == QLatin1String("App Behavior"), "PR App Behavior group");
+    check(dlg->findChild<QLineEdit *>(QStringLiteral("prefCommentAuthor")) != nullptr, "PR the comment author field is kept");
+
+    // Toggle each checkbox: live state and the existing settings key follow.
+    for (int i = 0; i < items.size(); ++i) {
+        QCheckBox *b = boxes.at(i);
+        if (!b) {
+            continue;
+        }
+        const QString key = QLatin1String(items.at(i).key);
+        if (!b->isEnabled()) {
+            std::printf("      %s is disabled here (feature unavailable); skipped\n", items.at(i).box);
+            continue;
+        }
+        const bool before = b->isChecked();
+        b->click();
+        QApplication::processEvents();
+        QSettings().sync();
+        check(b->isChecked() != before && QSettings().value(key, items.at(i).def).toBool() == !before,
+              QStringLiteral("PR clicking %1 flips it and saves %2").arg(QLatin1String(items.at(i).box), key),
+              QSettings().value(key).toString());
+        if (key == QLatin1String("symbols/autocomplete")) {
+            check(Symbols::autocompleteEnabled() == !before, "PR Symbol Autocomplete changes the live setting");
+            check(w.symbolAutocompleteAction() && w.symbolAutocompleteAction()->isChecked() == !before,
+                  "PR Symbol Autocomplete action follows");
+        } else if (key == QLatin1String("symbols/autoReplace")) {
+            check(Symbols::autoReplaceEnabled() == !before, "PR Math Auto-Replace changes the live setting");
+            check(w.mathReplaceAction() && w.mathReplaceAction()->isChecked() == !before,
+                  "PR Math Auto-Replace action follows");
+        } else if (key == QLatin1String("cursors/restore")) {
+            auto *a = w.findChild<QAction *>(QStringLiteral("viewRestoreCursor"));
+            check(a && a->isChecked() == !before, "PR Restore Cursor Position changes its action");
+        }
+        b->click();
+        QApplication::processEvents();
+        QSettings().sync();
+        check(b->isChecked() == before && QSettings().value(key, items.at(i).def).toBool() == before,
+              QStringLiteral("PR clicking %1 again restores it").arg(QLatin1String(items.at(i).box)));
+    }
+
+    // Ctrl+Shift+K still toggles key sounds on the main window and the open dialog follows.
+    if (sounds && sounds->isEnabled()) {
+        QCheckBox *kb = boxes.at(5);
+        const bool before = sounds->isChecked();
+        QTextEdit *ed = editorOf(w);
+        w.activateWindow();
+        ed->setFocus();
+        QApplication::processEvents();
+        QTest::keyClick(ed, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+        QApplication::processEvents();
+        QSettings().sync();
+        check(sounds->isChecked() != before && QSettings().value(QStringLiteral("view/keySounds"), false).toBool() == !before,
+              "PR Ctrl+Shift+K toggles key sounds and saves view/keySounds");
+        check(kb && kb->isChecked() == sounds->isChecked(), "PR the Preferences checkbox follows Ctrl+Shift+K");
+        QTest::keyClick(ed, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+        QApplication::processEvents();
+        check(sounds->isChecked() == before && kb && kb->isChecked() == before, "PR Ctrl+Shift+K again restores it");
+        if (kb) {
+            kb->click();
+            QApplication::processEvents();
+            check(sounds->isChecked() != before, "PR the key sounds checkbox toggles the shortcut's action");
+            kb->click();
+            QApplication::processEvents();
+        }
+    } else {
+        std::printf("      key sounds unavailable here; Ctrl+Shift+K check skipped\n");
+    }
+
+    // Library folder: current path shown; the button opens the same chooser.
+    auto *pathLabel = dlg->findChild<QLabel *>(QStringLiteral("prefLibraryPath"));
+    auto *choose = dlg->findChild<QPushButton *>(QStringLiteral("prefChooseLibraryFolder"));
+    check(pathLabel && pathLabel->text() == QLatin1String("No library folder chosen"),
+          "PR no library folder yet: the dialog says so", pathLabel ? pathLabel->text() : QString());
+    check(choose && choose->text() == QStringLiteral("Choose Library Folder…"), "PR Choose Library Folder… button");
+    const QString lib = dir + QStringLiteral("/prefs-library");
+    QDir().mkpath(lib);
+    if (choose) {
+        choose->click();
+        QApplication::processEvents();
+        QFileDialog *fd = nullptr;
+        for (QFileDialog *d : w.findChildren<QFileDialog *>(QStringLiteral("libraryFolderDialog"))) {
+            fd = d;
+        }
+        check(fd && fd->isVisible(), "PR the button opens the library folder chooser");
+        if (fd) {
+            emit fd->fileSelected(lib);
+            QApplication::processEvents();
+            fd->close();
+        }
+        QSettings().sync();
+        check(QDir::cleanPath(QSettings().value(QStringLiteral("library/rootPath")).toString()) == QDir::cleanPath(lib),
+              "PR picking a folder saves library/rootPath", QSettings().value(QStringLiteral("library/rootPath")).toString());
+        check(pathLabel && pathLabel->text() == QDir::toNativeSeparators(QDir::cleanPath(lib)),
+              "PR the dialog shows the chosen library folder", pathLabel ? pathLabel->text() : QString());
+    }
+
+    // Comment author saves when the dialog closes, and Close closes the dialog.
+    auto *author = dlg->findChild<QLineEdit *>(QStringLiteral("prefCommentAuthor"));
+    if (author) {
+        author->setText(QStringLiteral("Test Author"));
+    }
+    // Leave Smart Quotes ON and Symbol Autocomplete OFF via the dialog before closing.
+    if (boxes.at(3)) {
+        boxes.at(3)->click(); // view/smartQuotes -> true
+    }
+    if (boxes.at(0)) {
+        boxes.at(0)->click(); // symbols/autocomplete -> false
+    }
+    QApplication::processEvents();
+    auto *buttons = dlg->findChild<QDialogButtonBox *>();
+    if (buttons && buttons->button(QDialogButtonBox::Close)) {
+        buttons->button(QDialogButtonBox::Close)->click();
+    }
+    QApplication::processEvents();
+    check(CommentsPane::author() == QLatin1String("Test Author"), "PR Close saves the comment author");
+    waitMs(50);
+    check(w.findChild<QDialog *>(QStringLiteral("preferencesDialog")) == nullptr, "PR Close closes the dialog");
+
+    // Ctrl+Shift+K also works with the Preferences dialog closed.
+    if (sounds && sounds->isEnabled()) {
+        const bool before = sounds->isChecked();
+        QTextEdit *ed = editorOf(w);
+        w.activateWindow();
+        ed->setFocus();
+        QApplication::processEvents();
+        QTest::keyClick(ed, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+        QApplication::processEvents();
+        check(sounds->isChecked() != before, "PR Ctrl+Shift+K toggles key sounds with Preferences closed");
+        QTest::keyClick(ed, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+        QApplication::processEvents();
+    }
+
+    w.close();
+    QSettings().sync();
+
+    // A new window reads the saved values into the dialog.
+    {
+        MainWindow w2;
+        w2.show();
+        QApplication::processEvents();
+        QAction *p2 = w2.findChild<QAction *>(QStringLiteral("editPreferences"));
+        if (p2) {
+            p2->trigger();
+        }
+        QApplication::processEvents();
+        auto *d2 = w2.findChild<QDialog *>(QStringLiteral("preferencesDialog"));
+        auto *sq = d2 ? d2->findChild<QCheckBox *>(QStringLiteral("prefSmartQuotes")) : nullptr;
+        auto *sa = d2 ? d2->findChild<QCheckBox *>(QStringLiteral("prefSymbolAutocomplete")) : nullptr;
+        auto *lp = d2 ? d2->findChild<QLabel *>(QStringLiteral("prefLibraryPath")) : nullptr;
+        check(sq && sq->isChecked(), "PR new window: Smart Quotes & Dashes shows the saved on");
+        check(sa && !sa->isChecked(), "PR new window: Symbol Autocomplete shows the saved off");
+        check(lp && lp->text() == QDir::toNativeSeparators(QDir::cleanPath(lib)), "PR new window: the library folder is shown");
+        w2.close();
+    }
+    for (const QString &k : keys) {
+        QSettings().remove(k);
+    }
+    QSettings().sync();
+}
+
 int main(int argc, char **argv)
 {
     QTemporaryDir settingsDir;
@@ -6611,6 +6901,7 @@ int main(int argc, char **argv)
     testCommentsSave(dataDir.path());
     testOpenBook(dataDir.path());
     testListItemSpacing(dataDir.path());
+    testPreferencesDialog(dataDir.path());
     if (qEnvironmentVariableIsSet("ZW_COMMENTS_SHOT_DIR")) {
         shotComments(qEnvironmentVariable("ZW_COMMENTS_SHOT_DIR"));
     }

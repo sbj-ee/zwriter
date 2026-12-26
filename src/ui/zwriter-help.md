@@ -28,7 +28,7 @@ zwriter opens and saves **ODT** (the native rich-text format), **Markdown** (`.m
 
 **File → New from Outline…** opens a box where you type an outline (one heading per line) and choose **Document (ODT)** or **Markdown**. *Create* starts a new unsaved document with those headings.
 
-Use **File → Open…** (`Ctrl+O`) or **File → Open Recent** (`Ctrl+1` … `Ctrl+8`) to reopen a file. **File → Save** / **Save As…** write the current document; the format follows the name you choose. A reopened file puts the caret back where you left it (**View → Restore Cursor Position** turns that off).
+Use **File → Open…** (`Ctrl+O`) or **File → Open Recent** (`Ctrl+1` … `Ctrl+8`) to reopen a file. **File → Save** / **Save As…** write the current document; the format follows the name you choose. A reopened file puts the caret back where you left it (**Edit → Preferences…** (on macOS **zwriter → Preferences…**, `Cmd+,`) → **Restore Cursor Position** turns that off).
 
 **File → Close** (`Ctrl+W`, `Cmd+W` on Mac) puts the current document away and leaves a blank untitled document, as if you had just started zwriter (ODT, with your new-document page size and margins). If the document has unsaved changes, you are asked to Save, Don't Save or Cancel; Cancel (or a Save that does not finish) leaves the document as it is. The closed file stays on Open Recent. **File → Quit** still closes the app.
 
@@ -60,7 +60,7 @@ Other views (rich documents):
 - **View → Full Page** (`Ctrl+Shift+P`) — the default for ODT: a centred paper page. Markdown is always a continuous strip, so this is disabled there.
 - **View → Fit Page to Width** (`Ctrl+Shift+W`) — in Full Page view, zoom the page to the window width.
 - **View → Zoom In / Zoom Out / Actual Size** (`Ctrl++` / `Ctrl+-` / `Ctrl+0`, or Ctrl+scroll) — display zoom only (50 %–300 %); it does not change the document, print or export.
-- **View → Ruler**, **Page Guides** (`Ctrl+Alt+G`), **Theme** (Paper, Dark room, Inverse) and the typewriter, spelling and typography toggles are also in the View menu.
+- **View → Ruler**, **Page Guides** (`Ctrl+Alt+G`), **Theme** (Paper, Dark room, Inverse) are also in the View menu. Typing and proofing settings (Symbol Autocomplete, Math Auto-Replace, Spell Check, Smart Quotes & Dashes) and Restore Cursor Position, Typewriter Key Sounds and Choose Library Folder… are in **Edit → Preferences…** (on macOS **zwriter → Preferences…**, `Cmd+,`).
 
 ## Books & Table of Contents
 
@@ -145,6 +145,7 @@ Insert/Update Table of Contents, New Book, New Chapter, Export Book, Print Book,
 | Find… | Ctrl+F |
 | Find Next / Find Previous | the standard shortcut on your system (often F3 / Shift+F3) |
 | Replace… | Ctrl+H (macOS: Cmd+Option+F) |
+| Preferences… | macOS: Cmd+, (none on Linux; Ctrl+, is Subscript) |
 | Move Section Up / Down | Alt+Shift+Up / Alt+Shift+Down |
 | Promote / Demote Section | Alt+Shift+Left / Alt+Shift+Right |
 
@@ -182,7 +183,7 @@ These formatting shortcuts apply in rich-text documents (the Format menu is hidd
 | Page Guides | Ctrl+Alt+G |
 | Typewriter Scroll | Ctrl+Shift+T |
 | Focus Mode | Ctrl+Shift+F |
-| Typewriter Key Sounds | Ctrl+Shift+K |
+| Typewriter Key Sounds (Edit → Preferences…) | Ctrl+Shift+K |
 | Always Show Toolbar | Esc |
 | Markdown Preview | Ctrl+Alt+P |
 | Outline | Ctrl+Alt+O |

@@ -180,7 +180,7 @@ back (not for the copy's path, which is in no book).
 
 - **File → Keep Recovery Copies** (on by default; `recovery/enabled`). Turning it off
   deletes this window's copy.
-- **View → Restore Cursor Position** (on by default; `cursors/restore`).
+- **Edit → Preferences… → Restore Cursor Position** (on by default; `cursors/restore`; it was in the View menu before 1.35.0).
 - There is no setting for the interval. The 5 s / 60 s values are constants.
 
 ## Edge cases
@@ -224,5 +224,5 @@ New `recovery_test`, plus checks in `mainwindow_test`:
 2. **5 s idle / 60 s maximum.** A copy of a 150,000-word document takes about 63 ms locally,
    so a shorter maximum would also be affordable if wanted.
 3. **Cursor restore is on by default.** This changes the old "always open at the top"
-   behaviour; View → Restore Cursor Position turns it off.
+   behaviour; Edit → Preferences… → Restore Cursor Position turns it off.
 4. **Unclaimed copies are kept for 30 days.**
