@@ -136,6 +136,11 @@ target_link_libraries(zwriter_equation PUBLIC Qt6::Gui PRIVATE microtex)
 add_library(zwriter_doc STATIC
   src/DocumentIo.cpp
   src/DocumentIo.hpp
+  src/DocumentIoInternal.hpp
+  src/RtfIo.cpp
+  src/OdtIo.cpp
+  src/MarkdownIo.cpp
+  src/AtomicFile.cpp
   src/Annotations.cpp
   src/Annotations.hpp
   src/Images.cpp
