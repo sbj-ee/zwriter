@@ -164,6 +164,10 @@ add_executable(zwriter
   src/MainWindowBook.cpp
   src/MainWindowView.cpp
   src/MainWindowRecovery.cpp
+  src/MainWindowMenus.cpp
+  src/MainWindowTables.cpp
+  src/MainWindowStyles.cpp
+  src/MainWindowDemo.cpp
   src/Recovery.cpp
   src/Recovery.hpp
   src/RecoveryDialog.cpp
