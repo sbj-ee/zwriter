@@ -69,11 +69,7 @@ UpdateDialog::UpdateDialog(const ReleaseInfo &release, const QString &currentVer
                          .arg(pkg->name.toHtmlEscaped()));
 #endif
     } else {
-#if defined(Q_OS_MACOS)
-        const QString expected = QStringLiteral("zwriter-%1-Darwin.dmg").arg(release.versionString());
-#else
-        const QString expected = QStringLiteral("zwriter-%1-Linux-amd64.deb").arg(release.versionString());
-#endif
+        const QString expected = release.expectedPackageAssetName();
         how->setText(QStringLiteral("<small>This release has no %1 package with a signed SHA256SUMS file, so it can't be "
                                     "installed from here. Download it from the release page.</small>")
                          .arg(expected));

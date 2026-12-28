@@ -184,11 +184,7 @@ void UpdateDownloader::start(const ReleaseInfo &release, const QString &dir)
     if (!pkg || !sums || !sig) {
         QStringList missing;
         if (!pkg) {
-#if defined(Q_OS_MACOS)
-            missing << QStringLiteral("zwriter-%1-Darwin.dmg").arg(release.versionString());
-#else
-            missing << QStringLiteral("zwriter-%1-Linux-amd64.deb").arg(release.versionString());
-#endif
+            missing << release.expectedPackageAssetName();
         }
         if (!sums) {
             missing << QStringLiteral("SHA256SUMS");

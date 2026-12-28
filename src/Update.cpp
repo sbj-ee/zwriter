@@ -14,6 +14,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QSysInfo>
 
 namespace zwriter {
 
@@ -194,9 +195,30 @@ std::optional<ReleaseAsset> ReleaseInfo::debAsset() const
 
 std::optional<ReleaseAsset> ReleaseInfo::dmgAsset() const
 {
-    const QStringList names{QStringLiteral("zwriter-%1-Darwin.dmg").arg(version.toString())};
+    return macDmgAsset(QStringLiteral("arm64"));
+}
+
+QString ReleaseInfo::macDmgAssetName(const QString &cpuArchitecture) const
+{
+    const QString arch = cpuArchitecture.trimmed().toLower();
+    if (arch == QLatin1String("arm64") || arch == QLatin1String("aarch64")) {
+        return QStringLiteral("zwriter-%1-Darwin.dmg").arg(version.toString());
+    }
+    if (arch == QLatin1String("x86_64")) {
+        // release.yml's macos-15-intel job renames CPack's zwriter-<version>-Darwin.dmg.
+        return QStringLiteral("zwriter-%1-Darwin-x86_64.dmg").arg(version.toString());
+    }
+    return QString();
+}
+
+std::optional<ReleaseAsset> ReleaseInfo::macDmgAsset(const QString &cpuArchitecture) const
+{
+    const QString name = macDmgAssetName(cpuArchitecture);
+    if (name.isEmpty()) {
+        return std::nullopt;
+    }
     for (const ReleaseAsset &a : assets) {
-        if (names.contains(a.name)) {
+        if (a.name == name) {
             return a;
         }
     }
@@ -206,9 +228,20 @@ std::optional<ReleaseAsset> ReleaseInfo::dmgAsset() const
 std::optional<ReleaseAsset> ReleaseInfo::packageAsset() const
 {
 #if defined(Q_OS_MACOS)
-    return dmgAsset();
+    // The architecture this build runs as (an Intel build under Rosetta is x86_64).
+    return macDmgAsset(QSysInfo::currentCpuArchitecture());
 #else
     return debAsset();
+#endif
+}
+
+QString ReleaseInfo::expectedPackageAssetName() const
+{
+#if defined(Q_OS_MACOS)
+    const QString name = macDmgAssetName(QSysInfo::currentCpuArchitecture());
+    return name.isEmpty() ? QStringLiteral("macOS") : name;
+#else
+    return QStringLiteral("zwriter-%1-Linux-amd64.deb").arg(version.toString());
 #endif
 }
 std::optional<ReleaseAsset> ReleaseInfo::checksumAsset() const

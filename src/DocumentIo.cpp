@@ -25,7 +25,6 @@
 #include <QTextDocument>
 #include <QTextDocumentWriter>
 #include <QGuiApplication>
-#include <QSaveFile>
 #include <QStringDecoder>
 #include <QVariant>
 

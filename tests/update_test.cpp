@@ -22,6 +22,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSysInfo>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -324,6 +325,71 @@ private slots:
     }
 
     // Found by fuzzing: an out-of-range asset size was cast from double (UB).
+    // macOS disk images: Apple Silicon gets zwriter-<v>-Darwin.dmg, Intel gets
+    // zwriter-<v>-Darwin-x86_64.dmg, and neither falls back to the other.
+    void macAssetByArchitecture()
+    {
+        auto make = [](const QStringList &names) {
+            ReleaseInfo r;
+            r.tag = QStringLiteral("v0.10.0");
+            r.version = SemVer::parse(QStringLiteral("0.10.0"));
+            for (const QString &n : names) {
+                ReleaseAsset a;
+                a.name = n;
+                a.url = QStringLiteral("https://example.com/download/") + n;
+                a.size = 10;
+                r.assets << a;
+            }
+            return r;
+        };
+        const QString arm = QStringLiteral("zwriter-0.10.0-Darwin.dmg");
+        const QString intel = QStringLiteral("zwriter-0.10.0-Darwin-x86_64.dmg");
+
+        const ReleaseInfo both = make({arm, intel, QStringLiteral("SHA256SUMS")});
+        QCOMPARE(both.macDmgAssetName(QStringLiteral("arm64")), arm);
+        QCOMPARE(both.macDmgAssetName(QStringLiteral("aarch64")), arm);
+        QCOMPARE(both.macDmgAssetName(QStringLiteral("x86_64")), intel);
+        QVERIFY(both.macDmgAsset(QStringLiteral("arm64")));
+        QCOMPARE(both.macDmgAsset(QStringLiteral("arm64"))->name, arm);
+        QVERIFY(both.macDmgAsset(QStringLiteral("x86_64")));
+        QCOMPARE(both.macDmgAsset(QStringLiteral("x86_64"))->name, intel);
+        // dmgAsset() stays the Apple Silicon image.
+        QVERIFY(both.dmgAsset());
+        QCOMPARE(both.dmgAsset()->name, arm);
+
+        // Intel image missing (the Intel job is non-blocking, or an older
+        // release): no package for Intel, never the Apple Silicon image.
+        const ReleaseInfo armOnly = make({arm, QStringLiteral("SHA256SUMS")});
+        QVERIFY(armOnly.macDmgAsset(QStringLiteral("arm64")));
+        QVERIFY(!armOnly.macDmgAsset(QStringLiteral("x86_64")));
+
+        // Apple Silicon image missing: no package for arm64 either.
+        const ReleaseInfo intelOnly = make({intel, QStringLiteral("SHA256SUMS")});
+        QVERIFY(intelOnly.macDmgAsset(QStringLiteral("x86_64")));
+        QVERIFY(!intelOnly.macDmgAsset(QStringLiteral("arm64")));
+        QVERIFY(!intelOnly.dmgAsset());
+
+        // An architecture without a macOS build matches nothing.
+        QVERIFY(both.macDmgAssetName(QStringLiteral("i386")).isEmpty());
+        QVERIFY(!both.macDmgAsset(QStringLiteral("i386")));
+        QVERIFY(!both.macDmgAsset(QString()));
+
+#if defined(Q_OS_MACOS)
+        // On a Mac, the platform package and the "missing" message follow this CPU.
+        const QString mine = both.macDmgAssetName(QSysInfo::currentCpuArchitecture());
+        QVERIFY(!mine.isEmpty());
+        QCOMPARE(both.expectedPackageAssetName(), mine);
+        QVERIFY(both.packageAsset());
+        QCOMPARE(both.packageAsset()->name, mine);
+        if (QSysInfo::currentCpuArchitecture() == QLatin1String("x86_64")) {
+            QVERIFY(!armOnly.packageAsset());
+            QCOMPARE(armOnly.expectedPackageAssetName(), intel);
+        }
+#else
+        QCOMPARE(both.expectedPackageAssetName(), QStringLiteral("zwriter-0.10.0-Linux-amd64.deb"));
+#endif
+    }
+
     void hostileAssetSizes()
     {
         const QByteArray json =

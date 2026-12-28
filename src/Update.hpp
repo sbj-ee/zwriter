@@ -60,8 +60,19 @@ struct ReleaseInfo {
     std::optional<ReleaseAsset> debAsset() const;
     // zwriter-<version>-Darwin.dmg (Apple Silicon DragNDrop package).
     std::optional<ReleaseAsset> dmgAsset() const;
-    // Platform package: .deb on Linux, .dmg on macOS.
+    // The macOS disk image built for `cpuArchitecture`
+    // (QSysInfo::currentCpuArchitecture() spelling): "arm64" (or "aarch64")
+    // -> zwriter-<version>-Darwin.dmg, "x86_64" -> zwriter-<version>-Darwin-x86_64.dmg.
+    // Never the other architecture's image: nullopt when that image is not on
+    // the release, or for an architecture zwriter has no macOS build for.
+    std::optional<ReleaseAsset> macDmgAsset(const QString &cpuArchitecture) const;
+    // File name macDmgAsset() looks for (empty for an unsupported architecture).
+    QString macDmgAssetName(const QString &cpuArchitecture) const;
+    // Platform package: .deb on Linux; on macOS the .dmg for this Mac's CPU
+    // (see macDmgAsset()).
     std::optional<ReleaseAsset> packageAsset() const;
+    // Name of the package this build installs, for "missing package" messages.
+    QString expectedPackageAssetName() const;
     std::optional<ReleaseAsset> checksumAsset() const;  // "SHA256SUMS"
     std::optional<ReleaseAsset> signatureAsset() const; // "SHA256SUMS.minisig"
     QString versionString() const { return version.toString(); }
