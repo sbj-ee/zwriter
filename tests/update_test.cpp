@@ -179,9 +179,11 @@ class TstUpdate : public QObject
         gh.routes[QStringLiteral("/latest")].body = fixture(QStringLiteral("release-0.10.0.json"), gh.base());
         gh.routes[QStringLiteral("/download/v0.10.0/zwriter-0.10.0-Linux-amd64.deb")].body = debBytes;
         gh.routes[QStringLiteral("/download/v0.10.0/zwriter-0.10.0-Darwin.dmg")].body = debBytes;
+        gh.routes[QStringLiteral("/download/v0.10.0/zwriter-0.10.0-Darwin-x86_64.dmg")].body = debBytes;
         const QByteArray sum = goodSum ? sha256Hex(debBytes) : sha256Hex("something else");
         gh.routes[QStringLiteral("/download/v0.10.0/SHA256SUMS")].body =
             sum + "  zwriter-0.10.0-Linux-amd64.deb\n" + sum + "  zwriter-0.10.0-Darwin.dmg\n"
+            + sum + "  zwriter-0.10.0-Darwin-x86_64.dmg\n"
             + QByteArray(64, 'a') + "  other.tar.gz\n";
         const QByteArray &sums = gh.routes[QStringLiteral("/download/v0.10.0/SHA256SUMS")].body;
         gh.routes[QStringLiteral("/download/v0.10.0/SHA256SUMS.minisig")].body =
@@ -191,6 +193,10 @@ class TstUpdate : public QObject
     static QString platformPackageName()
     {
 #if defined(Q_OS_MACOS)
+        // Same rule as ReleaseInfo::packageAsset(): Intel Macs get the x86_64 image.
+        if (QSysInfo::currentCpuArchitecture() == QLatin1String("x86_64")) {
+            return QStringLiteral("zwriter-0.10.0-Darwin-x86_64.dmg");
+        }
         return QStringLiteral("zwriter-0.10.0-Darwin.dmg");
 #else
         return QStringLiteral("zwriter-0.10.0-Linux-amd64.deb");
@@ -280,7 +286,7 @@ private slots:
         QVERIFY(r->notes.contains(QStringLiteral("Auto-update")));
         QCOMPARE(r->htmlUrl, QStringLiteral("https://github.com/sbj-ee/zwriter/releases/tag/v0.10.0"));
         QVERIFY(r->publishedAt.isValid());
-        QCOMPARE(r->assets.size(), 4);
+        QCOMPARE(r->assets.size(), 5);
         QVERIFY(r->signatureAsset());
         QCOMPARE(r->signatureAsset()->name, QStringLiteral("SHA256SUMS.minisig"));
         QVERIFY(r->debAsset());
@@ -289,6 +295,8 @@ private slots:
         QVERIFY(r->checksumAsset());
         QVERIFY(r->dmgAsset());
         QCOMPARE(r->dmgAsset()->name, QStringLiteral("zwriter-0.10.0-Darwin.dmg"));
+        QVERIFY(r->macDmgAsset(QStringLiteral("x86_64")));
+        QCOMPARE(r->macDmgAsset(QStringLiteral("x86_64"))->name, QStringLiteral("zwriter-0.10.0-Darwin-x86_64.dmg"));
         QVERIFY(r->packageAsset());
         QCOMPARE(r->packageAsset()->name, platformPackageName());
 
@@ -692,7 +700,11 @@ private slots:
         args = done.takeFirst();
         QVERIFY(!args.at(0).toBool());
 #if defined(Q_OS_MACOS)
-        QVERIFY(args.at(2).toString().contains(QStringLiteral("missing zwriter-0.11.0-Darwin.dmg")));
+        // The "missing" message names this Mac's own image (Intel: -Darwin-x86_64.dmg).
+        const QString missingDmg = QSysInfo::currentCpuArchitecture() == QLatin1String("x86_64")
+            ? QStringLiteral("missing zwriter-0.11.0-Darwin-x86_64.dmg")
+            : QStringLiteral("missing zwriter-0.11.0-Darwin.dmg");
+        QVERIFY2(args.at(2).toString().contains(missingDmg), qPrintable(args.at(2).toString()));
 #else
         QVERIFY(args.at(2).toString().contains(QStringLiteral("missing zwriter-0.11.0-Linux-amd64.deb")));
 #endif

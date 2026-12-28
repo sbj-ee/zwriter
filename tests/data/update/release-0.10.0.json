@@ -22,6 +22,12 @@
       "browser_download_url": "@BASE@/download/v0.10.0/zwriter-0.10.0-Darwin.dmg"
     },
     {
+      "name": "zwriter-0.10.0-Darwin-x86_64.dmg",
+      "size": 4096,
+      "content_type": "application/x-apple-diskimage",
+      "browser_download_url": "@BASE@/download/v0.10.0/zwriter-0.10.0-Darwin-x86_64.dmg"
+    },
+    {
       "name": "SHA256SUMS",
       "size": 93,
       "content_type": "text/plain",

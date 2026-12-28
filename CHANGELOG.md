@@ -3,6 +3,12 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.35.3] — 2026-12-28
+
+Test fix so the Intel macOS release build passes its tests. No change to the app itself.
+
+- **Intel macOS `update_test`:** the mock 0.10.0 release fixture (`tests/data/update/release-0.10.0.json`) now includes the Intel disk image `zwriter-0.10.0-Darwin-x86_64.dmg`, and the mock server serves it and lists it in `SHA256SUMS`. The test's expected package name and "missing package" message now follow the Mac's architecture, the same way the updater picks `zwriter-<version>-Darwin-x86_64.dmg` on Intel and `zwriter-<version>-Darwin.dmg` on Apple Silicon. The v1.35.2 Intel macOS release job failed four `update_test` checks because the fixture only had the Apple Silicon image.
+
 ## [1.35.2] — 2026-12-28
 
 Internal clean-up: two large source files split into focused units. No behaviour change.
