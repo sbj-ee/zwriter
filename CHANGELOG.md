@@ -3,6 +3,22 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.35.2] — 2026-12-28
+
+Internal clean-up: two large source files split into focused units. No behaviour change.
+
+- **`DocumentIo.cpp`** (3,958 lines) is split by format inside the `zwriter_doc` library:
+  `RtfIo.cpp` (RTF import and export), `OdtIo.cpp` (ODT import and the ODT save patches),
+  `MarkdownIo.cpp` (byte-faithful Markdown load/save) and `AtomicFile.cpp` (the atomic save,
+  backup and disk flush). `DocumentIo.cpp` keeps format detection, fonts, the table look,
+  `load()` and the per-format writer; the parts share `DocumentIoInternal.hpp`.
+- **`MainWindow.cpp`** (5,214 lines) gives up four more units, following the earlier
+  File / Book / View split: `MainWindowMenus.cpp` (menus, format actions and the Format
+  toolbar), `MainWindowTables.cpp` (table editing), `MainWindowStyles.cpp` (named styles,
+  headings, code blocks, style fonts, Styles and Paragraph dialogs) and `MainWindowDemo.cpp`
+  (demo screenshots).
+- The public `DocumentIo` API, menus, shortcuts, object names and all tests are unchanged.
+
 ## [1.35.1] — 2026-12-28
 
 Updates on Intel Macs, and a faster build.
