@@ -1,4 +1,4 @@
-# CPack packaging: .deb on Linux amd64, .dmg (DragNDrop) on Apple Silicon.
+# CPack packaging: .deb on Linux amd64, .dmg (DragNDrop) on macOS (Apple Silicon, or Intel renamed -x86_64 by release.yml).
 # Version comes solely from project(zwriter VERSION ...) → PROJECT_VERSION.
 # Artifact names match zedit style:
 #   zwriter-${PROJECT_VERSION}-Linux-amd64.deb
@@ -10,7 +10,7 @@ set(CPACK_PACKAGE_VENDOR "Stephen B. Johnson")
 set(CPACK_PACKAGE_CONTACT "Stephen B. Johnson <49662809+sbj-ee@users.noreply.github.com>")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/sbj-ee/zwriter")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
-    "Distraction-free writing for Linux amd64 and Apple Silicon")
+    "Distraction-free writing for Linux amd64, Apple Silicon and Intel Macs")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
 
 set(CPACK_DEB_COMPONENT_INSTALL YES)

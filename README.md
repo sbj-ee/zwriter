@@ -2,7 +2,7 @@
 
 ![zwriter](assets/icons/zwriter-128.png)
 
-**Distraction-free writing** for Linux amd64 and Apple Silicon. A sibling to
+**Distraction-free writing** for Linux amd64, Apple Silicon and Intel Macs. A sibling to
 [zedit](https://github.com/sbj-ee/zedit) (code editor) — not a fork — with
 kinship to [FocusWriter](https://gottcode.org/focuswriter/) packaging and
 vibe. Built with **C++20 + Qt 6 Widgets**.
@@ -20,12 +20,13 @@ Public repository: https://github.com/sbj-ee/zwriter
 
 ## Status
 
-**1.35.0** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` with `zwriter.app`) are on the
+**1.35.1** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` and Intel `.dmg`, each with `zwriter.app`) are on the
 [Releases page](https://github.com/sbj-ee/zwriter/releases); changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install
 
-**macOS (Apple Silicon, macOS 14 or newer)**: open `zwriter-X.Y.Z-Darwin.dmg` and drag
+**macOS (Apple Silicon or Intel, macOS 14 or newer)**: open `zwriter-X.Y.Z-Darwin.dmg`
+(Apple Silicon) or `zwriter-X.Y.Z-Darwin-x86_64.dmg` (Intel) and drag
 **zwriter** onto **Applications**. Qt, Hunspell and the en_US dictionary are inside the app;
 Homebrew is not needed. The app is only ad-hoc signed (no Developer ID, not notarized yet), so
 macOS blocks the first launch. Either right-click zwriter in Applications → **Open** → **Open**,
@@ -70,8 +71,12 @@ never installed.
   Afterwards a **Restart** prompt appears; it warns when the open document has unsaved changes,
   and zwriter's usual "Save changes?" question still comes first (Cancel keeps zwriter running).
   The restart reopens the same document.
-- **macOS:** the same checks for `zwriter-<ver>-Darwin.dmg`, then opens the disk image for a
+- **macOS:** the same checks for the disk image built for this Mac, `zwriter-<ver>-Darwin.dmg`
+  on Apple Silicon or `zwriter-<ver>-Darwin-x86_64.dmg` on Intel, then opens it for a
   drag-to-Applications install (no automated replace; quit and reopen zwriter afterwards).
+  An Intel Mac never downloads the Apple Silicon image: if a release has no Intel `.dmg`
+  (the Intel build does not hold up the release), the dialog says so and points to the
+  release page.
 - Releases are signed by `.github/workflows/release.yml`; see [docs/RELEASING.md](docs/RELEASING.md).
   1.2.1 and earlier were not signed: install the first signed release (1.3.1 or later) by hand once;
   updates after that are verified in-app.
@@ -253,16 +258,15 @@ Markdown and TXT are plain UTF-8 text; nothing else is written into a `.md` file
 a version header.
 
 ```cmake
-project(zwriter VERSION 1.35.0 LANGUAGES CXX)  # bump here only
+project(zwriter VERSION 1.35.1 LANGUAGES CXX)  # bump here only
 ```
 
 Semver `MAJOR.MINOR.PATCH`. GitHub Release tags: `vX.Y.Z`. Artifacts:
-`zwriter-X.Y.Z-Linux-amd64.deb`, `zwriter-X.Y.Z-Darwin.dmg`.
+`zwriter-X.Y.Z-Linux-amd64.deb`, `zwriter-X.Y.Z-Darwin.dmg`, `zwriter-X.Y.Z-Darwin-x86_64.dmg`.
 
 ## Build
 
-Platforms: **Linux amd64** and **Apple Silicon (arm64)** only. No Windows, no
-Intel Mac.
+Platforms: **Linux amd64**, **Apple Silicon (arm64)** and **Intel Mac (x86_64)**. No Windows.
 
 ### Linux
 
@@ -301,7 +305,7 @@ The short `zw` command comes from the `.deb`; running out of the build tree ther
 
 `qt6-base-dev` already pulls in Widgets + PrintSupport (PDF export + print).
 
-### macOS (Apple Silicon)
+### macOS (Apple Silicon; Intel with `-DCMAKE_OSX_ARCHITECTURES=x86_64`)
 
 ```bash
 brew install qt cmake ninja hunspell libsodium pkg-config

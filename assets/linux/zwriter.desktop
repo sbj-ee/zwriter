@@ -2,7 +2,7 @@
 Type=Application
 Name=zwriter
 GenericName=Writer
-Comment=Distraction-free writing for Linux and Apple Silicon
+Comment=Distraction-free writing for Linux, Apple Silicon and Intel Macs
 Exec=zwriter %F
 Icon=zwriter
 Terminal=false

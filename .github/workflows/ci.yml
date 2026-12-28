@@ -1,4 +1,5 @@
-# zwriter CI — Linux amd64 + Apple Silicon only (no Windows / no Intel Mac).
+# zwriter CI — Linux amd64 + Apple Silicon (no Windows). The Intel macOS .dmg is
+# built by the non-blocking macos-15-intel job in release.yml.
 # Version from CMake project() → PROJECT_VERSION; artifacts named like zedit.
 name: ci
 

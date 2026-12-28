@@ -4078,7 +4078,7 @@ void MainWindow::helpAbout()
         QStringLiteral("About zwriter"),
         QStringLiteral(
             "<h3>zwriter %1</h3>"
-            "<p>Distraction-free writing for Linux amd64 and Apple Silicon.</p>"
+            "<p>Distraction-free writing for Linux amd64, Apple Silicon and Intel Macs.</p>"
             "<p>Sibling to zedit — not a fork. Kinship to FocusWriter.</p>"
             "<p>MIT License — Copyright © 2026 Stephen B. Johnson</p>"
             "<p>Markdown mode uses the iA Writer Duo and Mono fonts — © Information Architects "
@@ -4748,7 +4748,7 @@ void MainWindow::captureDemoScreenshots(const QString &dir)
     about.setText(
         QStringLiteral(
             "<h3>zwriter %1</h3>"
-            "<p>Distraction-free writing for Linux amd64 and Apple Silicon.</p>"
+            "<p>Distraction-free writing for Linux amd64, Apple Silicon and Intel Macs.</p>"
             "<p>Sibling to zedit — not a fork. Kinship to FocusWriter.</p>"
             "<p>MIT License — Copyright © 2026 Stephen B. Johnson</p>")
             .arg(QString::fromUtf8(zwriter::kVersionString)));

@@ -3,6 +3,21 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.35.1] — 2026-12-28
+
+Updates on Intel Macs, and a faster build.
+
+- **Check for Updates on Intel Macs:** the updater looked only for `zwriter-<version>-Darwin.dmg`,
+  the Apple Silicon disk image. On an Intel Mac it now looks for `zwriter-<version>-Darwin-x86_64.dmg`.
+  If a release has no Intel disk image, the update dialog says so and points to the release page;
+  it never downloads the Apple Silicon image.
+- **Build:** the document and file-format sources (`DocumentIo`, `Annotations`, `Images`,
+  `ParagraphStyles`, `Scripts`, `StyleFonts`, `Alignment`) are a `zwriter_doc` library that the app
+  and the tests share, so they are compiled once instead of once per test program.
+- Internal clean-up: shared `MainWindow` constants are `inline constexpr` instead of living in an
+  anonymous namespace in a header, and an unused `#include <QSaveFile>` is gone.
+- Documentation now lists the Intel Mac `.dmg`.
+
 ## [1.35.0] — 2026-12-26
 
 Preferences in the Edit menu.

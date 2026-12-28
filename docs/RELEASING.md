@@ -36,8 +36,10 @@
    packages.
    The jobs that add a package share one queue per release and rebuild `SHA256SUMS` from the
    packages on the release, so one cannot drop another's entry.
-   Note: the in-app updater looks only for `zwriter-<version>-Darwin.dmg` (Apple Silicon), so
-   on an Intel Mac install updates by downloading the Intel `.dmg` from the release page.
+   The in-app updater picks the disk image for the Mac it runs on:
+   `zwriter-<version>-Darwin.dmg` on Apple Silicon, `zwriter-<version>-Darwin-x86_64.dmg` on
+   Intel. If a release has no Intel `.dmg` yet, an Intel Mac is told so and pointed to the
+   release page; it never downloads the Apple Silicon image.
 
 ## Signing key
 

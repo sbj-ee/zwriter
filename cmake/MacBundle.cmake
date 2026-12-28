@@ -1,4 +1,4 @@
-# macOS: build zwriter as a real zwriter.app bundle (Apple Silicon only).
+# macOS: build zwriter as a real zwriter.app bundle (Apple Silicon, or Intel x86_64).
 # Included from the top-level CMakeLists.txt after the zwriter target exists.
 #   - Info.plist from cmake/Info.plist.in (versions from PROJECT_VERSION)
 #   - zwriter.icns generated from assets/icons/*.png with iconutil
