@@ -69,6 +69,7 @@ struct Result {
     std::unique_ptr<QTextDocument> doc;
     QList<TocLine> toc;     // with page numbers (empty without the ToC option)
     QStringList skipped;    // chapters that could not be read (missing, outside, unreadable)
+    QStringList picturesLeft; // Markdown picture links left out: no such picture in the book folder
     int chapters = 0;       // chapters included
 };
 
@@ -86,7 +87,7 @@ int paint(const QTextDocument &doc, QPrinter *printer, const Options &options,
 // build + paint to a PDF file with the printer's page layout.
 bool writePdf(const BookManifest &book, const Options &options, const QPageLayout &layout,
               const QFont &defaultFont, const QString &path, int *pages = nullptr,
-              QString *error = nullptr);
+              QString *error = nullptr, QStringList *picturesLeft = nullptr);
 
 // The EPUB's style-font rules (body, h1-h6) for `fonts`; empty when every
 // style uses its built-in face and size (exposed for the tests).
@@ -96,6 +97,6 @@ QString epubStyleFontCss(const StyleFonts::Map &fonts);
 // colspan/rowspan; `paragraph` renders each paragraph of a cell.
 QString tableXhtml(const QTextTable *table, const std::function<QString(const QTextBlock &)> &paragraph);
 bool writeEpub(const BookManifest &book, const Options &options, const QString &path,
-               QString *error = nullptr, QStringList *skipped = nullptr);
+               QString *error = nullptr, QStringList *skipped = nullptr, QStringList *picturesLeft = nullptr);
 
 } // namespace BookExport

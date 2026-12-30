@@ -568,6 +568,13 @@ void MainWindow::printBook()
     printBookTo(m_printer, m_bookExportOptions);
 }
 
+// What to add to the status message when pictures were left out of the book.
+static QString picturesLeftNote(const QStringList &left)
+{
+    return left.isEmpty() ? QString()
+                          : QStringLiteral(" — pictures left out (not found in the book folder): %1").arg(left.join(QStringLiteral(", ")));
+}
+
 int MainWindow::printBookTo(QPrinter *printer, const BookExport::Options &options)
 {
     if (!printer || !m_book || !m_book->hasBook()) {
@@ -585,8 +592,9 @@ int MainWindow::printBookTo(QPrinter *printer, const BookExport::Options &option
     const int pages = BookExport::paint(*r.doc, printer, options, &m_marginsMm);
     statusBar()->showMessage(QStringLiteral("Printed %1 pages%2").arg(pages).arg(
                                  r.skipped.isEmpty() ? QString()
-                                                     : QStringLiteral(" (skipped: %1)").arg(r.skipped.join(QStringLiteral(", ")))),
-                             5000);
+                                                     : QStringLiteral(" (skipped: %1)").arg(r.skipped.join(QStringLiteral(", "))))
+                                 + picturesLeftNote(r.picturesLeft),
+                             r.picturesLeft.isEmpty() ? 5000 : 15000);
     return pages;
 }
 
@@ -597,17 +605,18 @@ bool MainWindow::exportBookPdfTo(const QString &path, const BookExport::Options 
     }
     QString err;
     int n = 0;
+    QStringList left;
     const bool ok = BookExport::writePdf(m_book->book(), options, documentPageLayout(),
-                                         m_editor->document()->defaultFont(), path, &n, &err);
+                                         m_editor->document()->defaultFont(), path, &n, &err, &left);
     if (ok) {
         rememberBookExportDir(path);
     }
     if (pages) {
         *pages = n;
     }
-    statusBar()->showMessage(ok ? QStringLiteral("Exported book PDF: %1 (%2 pages)").arg(QFileInfo(path).fileName()).arg(n)
+    statusBar()->showMessage(ok ? QStringLiteral("Exported book PDF: %1 (%2 pages)").arg(QFileInfo(path).fileName()).arg(n) + picturesLeftNote(left)
                                 : err,
-                             5000);
+                             left.isEmpty() ? 5000 : 15000);
     return ok;
 }
 
@@ -618,13 +627,15 @@ bool MainWindow::exportBookEpubTo(const QString &path, const BookExport::Options
     }
     QString err;
     QStringList skipped;
+    QStringList left;
     BookExport::Options withFonts = options;
     withFonts.styleFonts = m_styleFonts; // EPUB CSS per style (1.15.0)
-    const bool ok = BookExport::writeEpub(m_book->book(), withFonts, path, &err, &skipped);
+    const bool ok = BookExport::writeEpub(m_book->book(), withFonts, path, &err, &skipped, &left);
     if (ok) {
         rememberBookExportDir(path);
     }
-    statusBar()->showMessage(ok ? QStringLiteral("Exported book EPUB: %1").arg(QFileInfo(path).fileName()) : err, 5000);
+    statusBar()->showMessage(ok ? QStringLiteral("Exported book EPUB: %1").arg(QFileInfo(path).fileName()) + picturesLeftNote(left) : err,
+                             left.isEmpty() ? 5000 : 15000);
     return ok;
 }
 

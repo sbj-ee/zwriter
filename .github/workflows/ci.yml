@@ -12,6 +12,9 @@ on:
 env:
   EPUBCHECK_SHA256: 33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -50,6 +53,11 @@ jobs:
 
       - name: Test (ODT round-trip, regressions, updater)
         run: ctest --test-dir build --output-on-failure
+
+      - name: Release signing script refuses replaced packages
+        run: |
+          sudo apt-get install -y -qq minisign
+          tests/release_add_package_test.sh
 
       - name: EPUBCheck (whole-book EPUB export)
         run: |

@@ -1,5 +1,7 @@
 #include "PreviewPane.hpp"
 
+#include "LocalPictures.hpp"
+
 #include <QDesktopServices>
 #include <QImage>
 #include <QPixmap>
@@ -38,6 +40,21 @@ QString cssFamilies(const QFont &font)
     quoted << QStringLiteral("monospace");
     return quoted.join(QStringLiteral(", "));
 }
+
+// Shows pictures from ordinary files only (LocalPictures).
+class PreviewBrowser : public QTextBrowser
+{
+public:
+    using QTextBrowser::QTextBrowser;
+    QVariant loadResource(int type, const QUrl &name) override
+    {
+        if (type == QTextDocument::ImageResource && name.scheme() != QLatin1String("data")) {
+            const QString file = LocalPictures::resolve(name, searchPaths());
+            return file.isEmpty() ? QVariant() : QTextBrowser::loadResource(type, QUrl::fromLocalFile(file));
+        }
+        return QTextBrowser::loadResource(type, name);
+    }
+};
 } // namespace
 
 PreviewPane::PreviewPane(QWidget *parent)
@@ -48,7 +65,7 @@ PreviewPane::PreviewPane(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    m_browser = new QTextBrowser(this);
+    m_browser = new PreviewBrowser(this);
     m_browser->setObjectName(QStringLiteral("markdownPreview"));
     m_browser->setReadOnly(true);
     m_browser->setFrameShape(QFrame::NoFrame);

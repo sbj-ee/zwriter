@@ -449,6 +449,37 @@ int main(int argc, char **argv)
               "C ToC off leaves the Contents chapter out");
     }
 
+    // ------------------------------------------------------------ M (1.35.4)
+    // Markdown pictures: found from the chapter's file, only inside the book.
+    {
+        const QString mdir = tmp.path() + QStringLiteral("/Book M");
+        QDir().mkpath(mdir + QStringLiteral("/images"));
+        QImage img(3000, 1500, QImage::Format_RGB32);
+        img.fill(Qt::blue);
+        check(img.save(mdir + QStringLiteral("/images/a b.png")) && img.save(tmp.path() + QStringLiteral("/private.png")),
+              "M setup: pictures");
+        QFile::link(tmp.path() + QStringLiteral("/private.png"), mdir + QStringLiteral("/images/link.png"));
+        write(mdir + QStringLiteral("/01 One.md"),
+              "# One\n\n![in](images/a%20b.png)\n\n![again](images/a%20b.png)\n\n![up](../private.png)\n\n![abs]("
+                  + tmp.path().toUtf8()
+                  + "/private.png)\n\n![link](images/link.png)\n\n![dev](/dev/zero)\n\n![web](https://example.com/x.png)\n\nEnd.\n");
+        const BookManifest mb = BookManifest::fromFolder(mdir);
+        const QString mepub = tmp.path() + QStringLiteral("/m.epub");
+        QStringList left;
+        check(BookExport::writeEpub(mb, BookExport::Options(), mepub, &err, nullptr, &left), "M EPUB written", err);
+        const QString mch = member(mepub, QStringLiteral("OEBPS/ch01.xhtml"));
+        check(mch.count(QLatin1String("<img ")) == 2 && mch.contains(QLatin1String("End.")), "M only the book's own picture, twice", mch);
+        check(left.size() == 5, "M the others are reported", left.join(QLatin1Char(' ')));
+        const BookExport::Result rm = BookExport::build(mb, BookExport::Options(), pageOf(layout), font);
+        const QList<QTextImageFormat> mf = Images::imageFormats(rm.doc.get());
+        check(mf.size() == 2 && rm.picturesLeft.size() == 5, "M the same in PDF and print", QString::number(mf.size()));
+        const double width = PrintLayout::textWidth(pageOf(layout));
+        check(!mf.isEmpty() && mf.last().width() > 0 && mf.last().width() <= width + 1
+                  && qAbs(mf.last().width() / mf.last().height() - 2.0) < 0.05
+                  && !rm.doc->resource(QTextDocument::ImageResource, QUrl(mf.last().name())).isNull(),
+              "M a wide picture fits the page");
+    }
+
     std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "OK", g_failures);
     return g_failures ? 1 : 0;
 }

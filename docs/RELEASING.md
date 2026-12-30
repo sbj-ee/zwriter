@@ -35,7 +35,10 @@
    attaches the `.dmg` to the existing release. It does not rebuild or replace the other
    packages.
    The jobs that add a package share one queue per release and rebuild `SHA256SUMS` from the
-   packages on the release, so one cannot drop another's entry.
+   packages on the release, so one cannot drop another's entry. A package already there is only
+   signed again if it matches the release's validly signed `SHA256SUMS` or has a build attestation
+   from `release.yml`. If the job says a package "may have been replaced", don't work around it:
+   compare the package with the run that built it.
    The in-app updater picks the disk image for the Mac it runs on:
    `zwriter-<version>-Darwin.dmg` on Apple Silicon, `zwriter-<version>-Darwin-x86_64.dmg` on
    Intel. If a release has no Intel `.dmg` yet, an Intel Mac is told so and pointed to the
@@ -50,16 +53,18 @@ release alone cannot push malware to users.
 zwriter has its **own release key**: key ID `DBC46B23C3AF0EF3` (public key below), generated
 with `minisign -G` in October 2026. Its public half is in `src/UpdateSigningKey.cpp`. The secret
 key lives only on the maintainer's machine (`~/.minisign/minisign.key`) and, with its password, in
-the two repository secrets `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD` that `release.yml`
+the two secrets `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD` that `release.yml`
 uses; it is never committed or pasted into a chat. To set or replace the secrets (the owner only):
 
 ```sh
-gh secret set MINISIGN_SECRET_KEY -R sbj-ee/zwriter < ~/.minisign/minisign.key
-gh secret set MINISIGN_PASSWORD   -R sbj-ee/zwriter    # paste the password when asked
+gh secret set MINISIGN_SECRET_KEY -R sbj-ee/zwriter --env release < ~/.minisign/minisign.key
+gh secret set MINISIGN_PASSWORD   -R sbj-ee/zwriter --env release    # paste the password when asked
 ```
 
 To change the key: generate one on your own machine (not in CI, not on a shared box),
-`minisign -G -p zwriter-release.pub -s zwriter-release.key`, set the two secrets from that key,
+`minisign -G -E -p zwriter-release.pub -s zwriter-release.key` (`-E`: an Ed25519 key, the only kind
+zwriter accepts; minisign 2 makes another kind without it, and versions before 2 have no `-E` and
+don't need it), set the two secrets from that key,
 paste the second line of the `.pub` file (it starts with `RW`) into `kUpdateSigningPublicKey` in
 `src/UpdateSigningKey.cpp`, update the key ID in this file, the README and
 `tests/minisign_test.cpp` (`compiledReleaseKeyIsValid`), and release.
@@ -71,6 +76,20 @@ Keep the secret key and its password in a password manager plus an offline backu
 lost, installed copies cannot verify later releases (install the next one by hand); if it
 leaks, rotate it: new key pair, new secrets, new public key in the source, release, and tell
 users to install that release by hand.
+
+### The `release` environment
+
+The jobs that sign (`publish`, `publish-macos`, `publish-macos-intel`) run in the GitHub
+environment `release`. With the owner as required reviewer, each waits for approval in the
+Actions run, so pushing a tag is not enough to use the key. That only helps once the secrets are
+in the environment **and no longer in the repository**, where any workflow can read them:
+
+```sh
+gh secret set MINISIGN_SECRET_KEY -R sbj-ee/zwriter --env release < ~/.minisign/minisign.key
+gh secret set MINISIGN_PASSWORD   -R sbj-ee/zwriter --env release    # paste the password when asked
+gh secret delete MINISIGN_SECRET_KEY -R sbj-ee/zwriter
+gh secret delete MINISIGN_PASSWORD   -R sbj-ee/zwriter
+```
 
 ## Checking a release by hand
 
