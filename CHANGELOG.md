@@ -3,7 +3,7 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
-## [1.35.4] — unreleased
+## [1.35.4] — 2026-12-30
 
 Security fixes, and pictures in exported books.
 
