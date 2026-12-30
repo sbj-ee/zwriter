@@ -7,16 +7,21 @@
 #   GH_TOKEN=… MINISIGN_SECRET_KEY=… MINISIGN_PASSWORD=… \
 #     tools/release_add_package.sh TAG PACKAGE_FILE
 #
-# SHA256SUMS is rebuilt from the release's own assets (every .deb and .dmg),
-# not from this run's artifacts, so a package another job attached earlier
-# (for example the Intel .dmg) is kept, and re-running a job is safe. The
-# caller must hold the "release-assets-<tag>" concurrency group so two jobs
+# The packages already on the release are never trusted just for being there:
+# anyone who can edit the release could have swapped one, and signing it here
+# would turn that into an update the app installs. Each must either match the
+# release's current SHA256SUMS, itself validly signed for this tag, or carry a
+# build-provenance attestation from this repository's release.yml. Anything
+# else stops the job with nothing signed.
+#
+# Re-running a job is safe: if an earlier run stopped between uploading
+# SHA256SUMS and its signature, the attestations still vouch for the packages.
+# The caller must hold the "release-assets-<tag>" concurrency group so two jobs
 # never rebuild SHA256SUMS at the same time.
 #
-# Order: the package first, so SHA256SUMS never lists a file that isn't there;
-# then SHA256SUMS and its signature. Signing uses tools/sign_sums.sh from this
-# checkout (the workflow's own commit), which checks the signature against the
-# public key in src/UpdateSigningKey.cpp.
+# Order: check the existing packages; upload the new one, so SHA256SUMS never
+# lists a file that isn't there; then SHA256SUMS and its signature. Signing uses
+# tools/sign_sums.sh from this checkout (the workflow's own commit).
 set -euo pipefail
 
 tag="${1:?usage: $0 TAG PACKAGE_FILE}"
@@ -39,29 +44,61 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# The package first.
-gh release upload "$tag" "$pkg" --repo "$repo" --clobber
-
-# Everything installable that is on the release now, including the upload above.
-mkdir -p "$work/assets"
-gh release download "$tag" --repo "$repo" --dir "$work/assets" \
-  --pattern '*.deb' --pattern '*.dmg'
-
-# The uploaded package must be byte-identical to what was built.
-if ! cmp -s "$pkg" "$work/assets/$name"; then
-  echo "::error::$name on release $tag differs from the package just built."
+version="${tag#v}"
+packages=("zwriter-$version-Linux-amd64.deb" "zwriter-$version-Darwin.dmg" "zwriter-$version-Darwin-x86_64.dmg")
+known=false
+for p in "${packages[@]}"; do
+  [[ "$p" == "$name" ]] && known=true
+done
+if [[ "$known" != true ]]; then
+  echo "::error::$name is not a package of release $tag."
   exit 1
 fi
 
-(
-  cd "$work/assets"
-  shopt -s nullglob
-  files=(zwriter-*-Linux-amd64.deb zwriter-*-Darwin.dmg zwriter-*-Darwin-x86_64.dmg)
-  if (( ${#files[@]} == 0 )); then
-    echo "::error::Release $tag has no packages to list in SHA256SUMS."
+mkdir -p "$work/assets" "$work/old"
+present="$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name')"
+on_release() { grep -qxF -- "$1" <<<"$present"; }
+
+# The current SHA256SUMS counts only with a valid signature made for this tag
+# (the trusted comment is signed too), not one copied from another release.
+trusted_sums=""
+if on_release SHA256SUMS && on_release SHA256SUMS.minisig; then
+  gh release download "$tag" --repo "$repo" --dir "$work/old" \
+    --pattern SHA256SUMS --pattern SHA256SUMS.minisig
+  pub="$(sed -n 's/.*kUpdateSigningPublicKey\[\] = "\(RW[A-Za-z0-9+/=]*\)".*/\1/p' "$root/src/UpdateSigningKey.cpp")"
+  if comment="$(minisign -V -Q -P "$pub" -m "$work/old/SHA256SUMS" -x "$work/old/SHA256SUMS.minisig")" \
+     && [[ "$comment" == "zwriter $tag SHA256SUMS" ]]; then
+    trusted_sums="$work/old/SHA256SUMS"
+  else
+    echo "::warning::The SHA256SUMS on $tag has no valid signature for this tag; relying on build attestations."
+  fi
+fi
+
+for p in "${packages[@]}"; do
+  if [[ "$p" == "$name" ]] || ! on_release "$p"; then
+    continue
+  fi
+  gh release download "$tag" --repo "$repo" --dir "$work/assets" --pattern "$p"
+  sum="$(sha256sum "$work/assets/$p" | cut -d' ' -f1)"
+  if [[ -n "$trusted_sums" ]] && grep -qxF -- "$sum  $p" "$trusted_sums"; then
+    echo "$p matches the signed SHA256SUMS."
+  elif gh attestation verify "$work/assets/$p" --repo "$repo" \
+         --signer-workflow "$repo/.github/workflows/release.yml" >/dev/null; then
+    echo "$p has a build attestation from release.yml."
+  else
+    echo "::error::$p on release $tag is neither in a validly signed SHA256SUMS nor attested by release.yml. It may have been replaced. Nothing was signed."
     exit 1
   fi
-  sha256sum "${files[@]}" > SHA256SUMS
+done
+
+cp "$pkg" "$work/assets/$name"
+gh release upload "$tag" "$pkg" --repo "$repo" --clobber
+
+# Hashes of the files checked above and of the package just built, never of
+# something downloaded again.
+(
+  cd "$work/assets"
+  sha256sum zwriter-* > SHA256SUMS
   cat SHA256SUMS
 )
 

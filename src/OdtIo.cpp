@@ -1502,6 +1502,34 @@ void markCodeSpans(QTextDocument *doc)
     edit.endEditBlock();
 }
 
+// Why this part of a package is not safe to import, or an empty string. Checked
+// before anything recursive (Qt's HTML importer, the comment reader) sees it.
+QString unsafeXml(const QByteArray &xml)
+{
+    constexpr int kMaxDepth = 512; // below OdfXml::kMaxDepth
+    constexpr qint64 kMaxSpaces = 10'000'000; // text:s text:c="10000" is 24 bytes
+    int depth = 0;
+    qint64 spaces = 0;
+    QXmlStreamReader r(xml);
+    while (!r.atEnd()) {
+        const auto token = r.readNext();
+        if (token == QXmlStreamReader::StartElement) {
+            if (++depth > kMaxDepth) {
+                return QStringLiteral("its contents are nested too deeply");
+            }
+            if (r.name() == QLatin1String("s")) {
+                spaces += qBound(1, r.attributes().value(QStringLiteral("text:c")).toInt(), 10000);
+                if (spaces > kMaxSpaces) {
+                    return QStringLiteral("it contains too many spaces");
+                }
+            }
+        } else if (token == QXmlStreamReader::EndElement) {
+            --depth;
+        }
+    }
+    return QString(); // XML errors are left to the importer, as before
+}
+
 bool loadOdt(QTextDocument *doc, const QString &path, QString *error)
 {
     ZipPackage::Package pkg;
@@ -1521,6 +1549,15 @@ bool loadOdt(QTextDocument *doc, const QString &path, QString *error)
     }
     // styles.xml is optional: it only adds the alignment of named styles.
     const QByteArray stylesXml = pkg.member(QStringLiteral("styles.xml"));
+    for (const QByteArray &part : {xml, stylesXml}) {
+        const QString why = unsafeXml(part);
+        if (!why.isEmpty()) {
+            if (error) {
+                *error = QStringLiteral("Could not read ODT: %1.").arg(why);
+            }
+            return false;
+        }
+    }
     // Pictures: every package member that decodes as an image becomes a
     // document resource named by its path, which the draw:image hrefs use.
     QSet<QString> imageMembers;

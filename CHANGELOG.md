@@ -3,6 +3,29 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.35.4] — unreleased
+
+Security fixes, and pictures in exported books.
+
+- **Pictures in Markdown chapters** now reach the exported or printed book. A link such as
+  `![map](images/map.png)` was looked up in the folder zwriter was started from, not next to the
+  chapter, and the picture was silently missing. Pictures wider than the page are scaled to fit.
+  Only pictures inside the book's folder are included, so a chapter from someone else can't pull a
+  private file into a book you pass on; the status bar names the ones left out.
+- **Hostile documents:** an ODT of a few KB could crash zwriter (deeply nested elements), hang it
+  (deeply nested lists) or fill the memory (a "zip bomb", or huge runs of spaces). Such files are
+  now refused with a reason.
+- **Markdown preview** shows pictures from ordinary files up to 100 MB only: a link to `/dev/zero`
+  or a named pipe filled the memory or froze the window. Release notes in the update dialog load
+  no pictures.
+- **Release signing:** when a job adds a disk image to a release, it no longer signs the packages
+  already there unseen. Each must match the validly signed `SHA256SUMS` of that tag or carry a build
+  attestation from `release.yml`; otherwise nothing is signed. The jobs that sign now run in the
+  `release` environment.
+- New tests: `hostile_input` (limits, and 3,000 damaged ODT and RTF files, also under ASan and
+  UBSan) and `tests/release_add_package_test.sh`. Added `SECURITY.md` and Dependabot updates for
+  the pinned GitHub Actions; CI jobs have read-only tokens.
+
 ## [1.35.3] — 2026-12-28
 
 Test fix so the Intel macOS release build passes its tests. No change to the app itself.

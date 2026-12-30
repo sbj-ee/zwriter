@@ -51,14 +51,50 @@ bool readFile(const QString &path, QByteArray *out, QString *error)
     return true;
 }
 
+// Always fine up to kFreeBytes; above it, only at a believable compression
+// ratio (pictures barely compress, XML reaches 10 to 50), and never above
+// kMaxBytes. miniz refuses a member that unpacks to more than it declares.
+constexpr quint64 kFreeBytes = 128ull << 20;
+constexpr quint64 kMaxBytes = 1ull << 30;
+constexpr quint64 kMaxRatio = 100;
+
+bool unpacksToTooMuch(mz_zip_archive *z, qsizetype zipSize)
+{
+    quint64 total = 0;
+    const mz_uint n = mz_zip_reader_get_num_files(z);
+    for (mz_uint i = 0; i < n; ++i) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(z, i, &st)) {
+            return false; // damaged: the caller reports that
+        }
+        if (st.m_uncomp_size > kMaxBytes) {
+            return true;
+        }
+        total += st.m_uncomp_size;
+        if (total > kMaxBytes || (total > kFreeBytes && total / kMaxRatio > quint64(zipSize))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString tooMuchMessage()
+{
+    return QStringLiteral("The package unpacks to far more data than a document should.");
+}
+
 } // namespace
 
-bool Package::readData(const QByteArray &zip, QString *error)
+bool Package::readData(const QByteArray &zip, QString *error, Limit limit)
 {
     m_members.clear();
     mz_zip_archive z{};
     if (!mz_zip_reader_init_mem(&z, zip.constData(), size_t(zip.size()), 0)) {
         return setError(error, QStringLiteral("Not a valid zip package."));
+    }
+    if (limit == Limit::Untrusted && unpacksToTooMuch(&z, zip.size())) {
+        mz_zip_reader_end(&z);
+        return setError(error, tooMuchMessage());
     }
     const mz_uint n = mz_zip_reader_get_num_files(&z);
     bool ok = true;
@@ -88,10 +124,10 @@ bool Package::readData(const QByteArray &zip, QString *error)
     return true;
 }
 
-bool Package::read(const QString &path, QString *error)
+bool Package::read(const QString &path, QString *error, Limit limit)
 {
     QByteArray data;
-    return readFile(path, &data, error) && readData(data, error);
+    return readFile(path, &data, error) && readData(data, error, limit);
 }
 
 bool Package::contains(const QString &name) const
@@ -226,6 +262,11 @@ QByteArray readMember(const QString &path, const QString &name, bool *ok, QStrin
     mz_zip_archive z{};
     if (!mz_zip_reader_init_mem(&z, zip.constData(), size_t(zip.size()), 0)) {
         setError(error, QStringLiteral("Not a valid zip package."));
+        return {};
+    }
+    if (unpacksToTooMuch(&z, zip.size())) {
+        mz_zip_reader_end(&z);
+        setError(error, tooMuchMessage());
         return {};
     }
     QByteArray out;

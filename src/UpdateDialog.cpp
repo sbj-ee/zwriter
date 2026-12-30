@@ -13,6 +13,15 @@
 
 namespace zwriter {
 
+namespace {
+// Release notes come from the network: they never load pictures or other files.
+class NotesBrowser : public QTextBrowser
+{
+public:
+    QVariant loadResource(int, const QUrl &) override { return {}; }
+};
+} // namespace
+
 UpdateDialog::UpdateDialog(const ReleaseInfo &release, const QString &currentVersion, QWidget *parent)
     : QDialog(parent)
 {
@@ -40,7 +49,7 @@ UpdateDialog::UpdateDialog(const ReleaseInfo &release, const QString &currentVer
     subLabel->setWordWrap(true);
     layout->addWidget(subLabel);
 
-    m_notes = new QTextBrowser;
+    m_notes = new NotesBrowser;
     m_notes->setObjectName(QStringLiteral("releaseNotes"));
     // Links in the notes open in the browser only if they are https.
     m_notes->setOpenLinks(false);

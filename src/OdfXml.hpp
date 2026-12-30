@@ -14,6 +14,12 @@
 // the prefixes it had (Qt's ODF writer and LibreOffice use the standard ones).
 namespace OdfXml {
 
+// Deeper elements are an error: Node is walked, written and freed recursively,
+// so a tiny file with enough nesting would overflow the stack. Real documents
+// stay far below. Opening a file allows less (OdtIo.cpp), so that whatever was
+// opened can be saved.
+constexpr int kMaxDepth = 1024;
+
 struct Node {
     enum Kind { Element, Text, Comment };
     Kind kind = Element;

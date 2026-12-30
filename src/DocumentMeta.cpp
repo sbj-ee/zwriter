@@ -541,7 +541,7 @@ bool writeToOdt(const QString &odtPath, const DocumentMeta &meta, QString *error
     };
     ZipPackage::Package pkg;
     QString zipError;
-    if (!pkg.read(odtPath, &zipError)) {
+    if (!pkg.read(odtPath, &zipError, ZipPackage::Limit::Trusted)) {
         return fail(QStringLiteral("Could not read the ODT to patch metadata (%1).").arg(zipError));
     }
     bool found = false;

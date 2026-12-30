@@ -115,6 +115,12 @@ bool readInto(QXmlStreamReader &r, std::vector<Node> *top, QString *error)
         std::vector<Node> *cur = stack.back();
         switch (t) {
         case QXmlStreamReader::StartElement: {
+            if (int(open.size()) >= kMaxDepth) {
+                if (error) {
+                    *error = QStringLiteral("The XML is nested too deeply.");
+                }
+                return false;
+            }
             Node n = Node::element(r.qualifiedName().toString());
             for (const QXmlStreamNamespaceDeclaration &d : r.namespaceDeclarations()) {
                 n.attributes.append({d.prefix().isEmpty() ? QStringLiteral("xmlns")

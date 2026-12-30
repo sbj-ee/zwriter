@@ -372,7 +372,7 @@ bool writeFormat(QTextDocument *doc, const QString &path, Format format, QString
         }
         ZipPackage::Package pkg;
         QString zipError;
-        if (!pkg.readData(odf, &zipError)) {
+        if (!pkg.readData(odf, &zipError, ZipPackage::Limit::Trusted)) {
             return fail(QStringLiteral("Could not finish the ODT (%1)").arg(zipError));
         }
         // The patches are part of the save: a failed patch fails it (the

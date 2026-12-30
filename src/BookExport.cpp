@@ -1,5 +1,6 @@
 #include "ZipPackage.hpp"
 #include "BookExport.hpp"
+#include "LocalPictures.hpp"
 #include "Images.hpp"
 #include "PrintLayout.hpp"
 #include "Scripts.hpp"
@@ -70,8 +71,73 @@ void removeBlock(QTextDocument *d, const QTextBlock &b)
 
 // A chapter file ready to go into the book: no ToC of its own, captions
 // numbered for its place (or unlabelled), no first heading repeating the title.
+// A chapter's document. It loads nothing by itself: a Markdown chapter's
+// pictures are added by loadPictures(), an ODT's come with the file.
+class ChapterDocument : public QTextDocument
+{
+protected:
+    QVariant loadResource(int, const QUrl &) override { return {}; }
+};
+
+// Reads the pictures a Markdown chapter links to, relative to its file. Only
+// pictures inside the book's folder go into the book: a chapter from someone
+// else must not be able to put a private file into an export that is passed on.
+// The others are taken out and listed in `left`. `maxWidth` > 0: the text width.
+void loadPictures(QTextDocument *d, const QString &chapterPath, const QString &bookDir, qreal maxWidth, QStringList *left)
+{
+    struct Picture {
+        int position;
+        int length;
+        QTextImageFormat format;
+        bool found;
+    };
+    QList<Picture> pictures;
+    QHash<QString, QImage> loaded; // a picture can be used more than once
+    for (QTextBlock b = d->begin(); b.isValid(); b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment f = it.fragment();
+            if (!f.charFormat().isImageFormat()) {
+                continue;
+            }
+            QTextImageFormat format = f.charFormat().toImageFormat();
+            const QUrl url(format.name());
+            const bool again = loaded.contains(format.name());
+            if (!again && d->resource(QTextDocument::ImageResource, url).isValid()) {
+                continue; // an equation
+            }
+            const QString path = LocalPictures::resolve(url, {QFileInfo(chapterPath).absolutePath()}, bookDir);
+            QFile file(path);
+            QImage image = loaded.value(format.name());
+            if (!again && !path.isEmpty() && file.open(QIODevice::ReadOnly)) {
+                image = QImage::fromData(file.readAll());
+            }
+            if (!image.isNull()) {
+                loaded.insert(format.name(), image);
+                d->addResource(QTextDocument::ImageResource, url, image);
+                if (maxWidth > 0 && format.width() <= 0 && image.width() > maxWidth) {
+                    format.setWidth(maxWidth);
+                    format.setHeight(image.height() * maxWidth / image.width());
+                }
+            } else if (left && !left->contains(format.name())) {
+                *left << format.name();
+            }
+            pictures.append({f.position(), f.length(), format, !image.isNull()});
+        }
+    }
+    for (auto it = pictures.crbegin(); it != pictures.crend(); ++it) { // last first: positions stay right
+        QTextCursor c(d);
+        c.setPosition(it->position);
+        c.setPosition(it->position + it->length, QTextCursor::KeepAnchor);
+        if (it->found) {
+            c.setCharFormat(it->format);
+        } else {
+            c.removeSelectedText();
+        }
+    }
+}
+
 bool loadChapter(const BookManifest &book, int i, const Options &o, const QFont &font, QTextDocument *d,
-                 QString *title, qreal equationPt, qreal maxWidth)
+                 QString *title, qreal equationPt, qreal maxWidth, QStringList *picturesLeft)
 {
     const QString abs = book.absolutePath(i);
     if (abs.isEmpty() || book.isMissing(i)) {
@@ -86,6 +152,7 @@ bool loadChapter(const BookManifest &book, int i, const Options &o, const QFont 
             return false;
         }
         Equations::setMarkdown(d, QString::fromUtf8(f.readAll()), equationPt, maxWidth);
+        loadPictures(d, abs, book.bookDir(), maxWidth, picturesLeft);
     } else if (!DocumentIo::load(d, abs, nullptr)) {
         return false;
     }
@@ -246,10 +313,10 @@ Result build(const BookManifest &book, const Options &options, const PrintLayout
             ++r.chapters;
             continue;
         }
-        QTextDocument ch;
+        ChapterDocument ch;
         QString title;
         if (!loadChapter(book, i, options, defaultFont, &ch, &title, defaultFont.pointSizeF() > 0 ? defaultFont.pointSizeF() : 12.0,
-                         PrintLayout::textWidth(page))) {
+                         PrintLayout::textWidth(page), &r.picturesLeft)) {
             r.skipped << book.at(i).path;
             continue;
         }
@@ -428,12 +495,15 @@ int paint(const QTextDocument &doc, QPrinter *printer, const Options &options, c
 }
 
 bool writePdf(const BookManifest &book, const Options &options, const QPageLayout &layout,
-              const QFont &defaultFont, const QString &path, int *pages, QString *error)
+              const QFont &defaultFont, const QString &path, int *pages, QString *error, QStringList *picturesLeft)
 {
     PrintLayout::Page page;
     page.sheetMm = PrintLayout::sheetSizeMm(layout);
     page.marginsMm = layout.margins(QPageLayout::Millimeter);
     const Result r = build(book, options, page, defaultFont);
+    if (picturesLeft) {
+        *picturesLeft = r.picturesLeft;
+    }
     if (r.chapters == 0) {
         if (error) {
             *error = QStringLiteral("No chapter of the book could be read.");
@@ -857,7 +927,7 @@ QString epubStyleFontCss(const StyleFonts::Map &fonts)
 }
 
 bool writeEpub(const BookManifest &book, const Options &options, const QString &path, QString *error,
-               QStringList *skipped)
+               QStringList *skipped, QStringList *picturesLeft)
 {
     auto fail = [error](const QString &m) {
         if (error) {
@@ -894,9 +964,9 @@ bool writeEpub(const BookManifest &book, const Options &options, const QString &
         if (book.isContents(i)) {
             continue; // the EPUB's own navigation is the table of contents
         }
-        QTextDocument ch;
+        ChapterDocument ch;
         QString ct;
-        if (!loadChapter(book, i, options, QFont(), &ch, &ct, kBodyPt, 0)) {
+        if (!loadChapter(book, i, options, QFont(), &ch, &ct, kBodyPt, 0, picturesLeft)) {
             if (skipped) {
                 *skipped << book.at(i).path;
             }

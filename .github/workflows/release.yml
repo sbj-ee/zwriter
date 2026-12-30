@@ -232,6 +232,7 @@ jobs:
   publish:
     name: Publish ${{ github.ref_name }}
     needs: linux # not macos: see the top of this file
+    environment: release # holds the signing key; see docs/RELEASING.md
     runs-on: ubuntu-24.04
     permissions:
       contents: write # gh release create
@@ -278,9 +279,11 @@ jobs:
   publish-macos:
     name: Add macOS package to ${{ github.ref_name }}
     needs: [publish, macos]
+    environment: release # holds the signing key; see docs/RELEASING.md
     runs-on: ubuntu-24.04
     permissions:
       contents: write # gh release upload
+      attestations: read # gh attestation verify
     # One SHA256SUMS update per release at a time (shared with publish-macos-intel).
     concurrency:
       group: release-assets-${{ github.ref_name }}
@@ -461,9 +464,11 @@ jobs:
         (github.event_name == 'push' && needs.publish.result == 'success') ||
         github.event_name == 'workflow_dispatch'
       ) }}
+    environment: release # holds the signing key; see docs/RELEASING.md
     runs-on: ubuntu-24.04
     permissions:
       contents: write # gh release upload
+      attestations: read # gh attestation verify
     # One SHA256SUMS update per release at a time (shared with publish-macos).
     concurrency:
       group: release-assets-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}

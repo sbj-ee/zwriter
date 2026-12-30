@@ -14,11 +14,16 @@ struct Member {
     QByteArray data;
 };
 
+// How much a package may unpack to. A document from someone else can be a "zip
+// bomb": a few KB that fill the memory. Trusted is for packages zwriter just
+// wrote itself, so that a save is never refused.
+enum class Limit { Untrusted, Trusted };
+
 // A whole package in memory, members in archive order.
 class Package {
 public:
-    bool read(const QString &path, QString *error = nullptr);
-    bool readData(const QByteArray &zip, QString *error = nullptr);
+    bool read(const QString &path, QString *error = nullptr, Limit limit = Limit::Untrusted);
+    bool readData(const QByteArray &zip, QString *error = nullptr, Limit limit = Limit::Untrusted);
 
     bool contains(const QString &name) const;
     QByteArray member(const QString &name, bool *found = nullptr) const;

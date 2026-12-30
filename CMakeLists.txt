@@ -18,7 +18,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.35.3 LANGUAGES CXX)
+project(zwriter VERSION 1.35.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -655,6 +655,18 @@ if(ZWRITER_BUILD_TESTS)
   target_link_libraries(odt_package_test PRIVATE Qt6::Gui zwriter_doc)
   add_test(NAME odt_package COMMAND odt_package_test)
   set_tests_properties(odt_package PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  # Zip bombs, deep nesting, device files as pictures, damaged ODT / RTF (1.35.4).
+  add_executable(hostile_input_test
+    tests/hostile_input_test.cpp
+    src/PreviewPane.cpp
+    src/PreviewPane.hpp
+    src/Theme.cpp
+  )
+  target_include_directories(hostile_input_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(hostile_input_test PRIVATE Qt6::Widgets zwriter_doc)
+  add_test(NAME hostile_input COMMAND hostile_input_test)
+  set_tests_properties(hostile_input PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
 
   # Style fonts (1.15.0): per-style font family and size, settings, ODT meta, restyle, CSS.
   # Code Block and inline Code (1.27.0): ODT round trip and LibreOffice names,
