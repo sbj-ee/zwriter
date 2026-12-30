@@ -9,32 +9,30 @@
    on every pull request, and `release.yml` runs it with the tag before building, so a tag
    that doesn't match stops the release.
 2. Merge to `main`, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. `.github/workflows/release.yml` builds and tests on Linux and macOS, packages
-   `zwriter-X.Y.Z-Linux-amd64.deb` and `zwriter-X.Y.Z-Darwin.dmg`, writes `SHA256SUMS`,
-   **signs it** with minisign (`SHA256SUMS.minisig`), checks that signature against the public
-   key in `src/UpdateSigningKey.cpp` at the tagged commit (`tools/sign_sums.sh`), and creates
-   the GitHub Release.
-   The release is published **as soon as the Linux package is ready**. When the macOS job
-   finishes, it adds the `.dmg` and replaces `SHA256SUMS` and its signature with ones that list
-   both packages. GitHub often has no macOS runner free; the run then shows as failed and the
-   release has only the `.deb`. To add the `.dmg` later, open the run and choose **Re-run failed
-   jobs** (not "Re-run all jobs", which stops because the release exists). Until then a Mac that
-   checks for updates is told about the version but can't install it.
+3. `.github/workflows/release.yml` builds and tests on Ubuntu 24.04, macOS 15 (arm64), and
+   macOS 15 Intel (x86_64), packages `zwriter-X.Y.Z-Linux-amd64.deb`,
+   `zwriter-X.Y.Z-Darwin.dmg`, and `zwriter-X.Y.Z-Darwin-x86_64.dmg`, verifies every package
+   through `asset-gate` (`tools/release_asset_gate.sh`), writes `SHA256SUMS` covering all
+   three packages, **signs it** with minisign (`SHA256SUMS.minisig`), verifies the signature
+   against the public key in `src/UpdateSigningKey.cpp` (`tools/sign_sums.sh`), runs the
+   final five-asset gate, and creates the GitHub Release.
+   **Release asset gate:** a tag push refuses to publish unless all five expected assets
+   exist and verify (Linux amd64 `.deb`, macOS arm64 `.dmg`, macOS Intel `.dmg`,
+   `SHA256SUMS` covering all three, and `SHA256SUMS.minisig`). If a macOS runner is
+   unavailable or fails, nothing is published; open the run and choose **Re-run failed
+   jobs** (`gh run rerun <id> --failed`) to finish and publish.
    Without the signing secrets, or with no public key in the source, the publish job stops
    and nothing is released.
    Do not also create the release by hand: the workflow does it, and a release without
    `SHA256SUMS.minisig` can never be installed by the in-app updater.
-4. Intel Macs: the same tag push also starts `Build macOS Intel` on `macos-15-intel`, which
-   builds `zwriter-X.Y.Z-Darwin-x86_64.dmg` and adds it to the release with a re-signed
-   `SHA256SUMS`. It uses Qt's own prebuilt macOS binaries (Qt 6.12.1, the last release with
-   Intel support) instead of Homebrew, which no longer provides Intel bottles. It never holds up the Linux or Apple Silicon packages. If it got no runner,
-   use **Re-run failed jobs**.
-   To add the Intel `.dmg` to a release published before this job existed (such as `v1.34.0`),
-   open **Actions → Release → Run workflow**, choose branch `main`, enter the tag, and leave
-   the platform at `intel-macos`. The workflow from `main` checks out that tag, builds it, and
-   attaches the `.dmg` to the existing release. It does not rebuild or replace the other
-   packages.
-   The jobs that add a package share one queue per release and rebuild `SHA256SUMS` from the
+4. Intel Macs and manual backfills: `Build macOS Intel` runs on `macos-15-intel` using Qt's
+   own prebuilt macOS binaries (Qt 6.12.1, the last release with Intel support) instead of
+   Homebrew, which no longer provides Intel bottles.
+   To add a macOS `.dmg` to a release that already exists (such as `v1.34.0`), open
+   **Actions → Release → Run workflow**, choose branch `main`, enter the tag, and choose
+   `intel-macos` or `arm64-macos`. The workflow from `main` checks out that tag, builds it,
+   and attaches the `.dmg` to the existing release via `tools/release_add_package.sh`.
+   The manual backfill jobs share one queue per release and rebuild `SHA256SUMS` from the
    packages on the release, so one cannot drop another's entry. A package already there is only
    signed again if it matches the release's validly signed `SHA256SUMS` or has a build attestation
    from `release.yml`. If the job says a package "may have been replaced", don't work around it:

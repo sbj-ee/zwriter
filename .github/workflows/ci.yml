@@ -30,6 +30,9 @@ jobs:
       - name: Check README / CHANGELOG match CMakeLists.txt
         run: tools/check_version.sh
 
+      - name: Check release workflow asset gate
+        run: tools/check_release_assets.sh
+
   linux:
     name: Linux amd64
     runs-on: ubuntu-latest
@@ -54,10 +57,11 @@ jobs:
       - name: Test (ODT round-trip, regressions, updater)
         run: ctest --test-dir build --output-on-failure
 
-      - name: Release signing script refuses replaced packages
+      - name: Release signing and asset gate tests
         run: |
           sudo apt-get install -y -qq minisign
           tests/release_add_package_test.sh
+          tests/release_asset_gate_test.sh
 
       - name: EPUBCheck (whole-book EPUB export)
         run: |
