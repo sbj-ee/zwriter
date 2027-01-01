@@ -8,6 +8,23 @@ app="${1:?usage: check-bundle.sh path/to/zwriter.app}"
 
 bad='(/opt/homebrew|/usr/local)'
 n=0; hits=0
+# codesign writes Contents/_CodeSignature; stapler adds the notarization ticket
+# as Contents/CodeResources. Both are optional before Developer ID signing.
+ticket="$app/Contents/CodeResources"
+if [[ -e "$ticket" || -L "$ticket" ]]; then
+  if [[ ! -f "$ticket" || -L "$ticket" ]]; then
+    echo "Contents/CodeResources must be a regular file"
+    hits=$((hits + 1))
+  fi
+fi
+signature="$app/Contents/_CodeSignature"
+if [[ -e "$signature" || -L "$signature" ]]; then
+  if [[ ! -d "$signature" || -L "$signature" || ! -f "$signature/CodeResources" || -L "$signature/CodeResources" ]]; then
+    echo "Contents/_CodeSignature must be a directory containing a regular CodeResources file"
+    hits=$((hits + 1))
+  fi
+fi
+
 while IFS= read -r -d '' f; do
   file -b "$f" | grep -q 'Mach-O' || continue
   n=$((n + 1))

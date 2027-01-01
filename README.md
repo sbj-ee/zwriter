@@ -20,7 +20,7 @@ Public repository: https://github.com/sbj-ee/zwriter
 
 ## Status
 
-**1.35.4** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` and Intel `.dmg`, each with `zwriter.app`) are on the
+**1.35.5** — stable. Downloads (Linux amd64 `.deb`, Apple Silicon `.dmg` and Intel `.dmg`, each with `zwriter.app`) are on the
 [Releases page](https://github.com/sbj-ee/zwriter/releases); changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install
@@ -28,7 +28,9 @@ Public repository: https://github.com/sbj-ee/zwriter
 **macOS (Apple Silicon or Intel, macOS 14 or newer)**: open `zwriter-X.Y.Z-Darwin.dmg`
 (Apple Silicon) or `zwriter-X.Y.Z-Darwin-x86_64.dmg` (Intel) and drag
 **zwriter** onto **Applications**. Qt, Hunspell and the en_US dictionary are inside the app;
-Homebrew is not needed. The app is only ad-hoc signed (no Developer ID, not notarized yet), so
+Homebrew is not needed. Starting with 1.35.5, both disk images and the apps inside them are
+signed with an Apple Developer ID certificate and notarized by Apple, so macOS opens
+**zwriter** normally. Earlier releases (and local builds) are only ad-hoc signed; for those,
 macOS blocks the first launch. Either right-click zwriter in Applications → **Open** → **Open**,
 or run once:
 
@@ -144,7 +146,6 @@ never installed.
 - Whole-book export limits: the table of contents goes two levels deep (chapters and their top headings; deeper headings such as Heading 3 are left out on purpose, to keep it to a page or two) and long entries are cut to one line; the title page shows only the book title; EPUB has no cover or author, its language is English, tables become plain paragraphs, lists are not nested and only web links are kept. The page numbers in the editor's table of contents are the whole-book PDF's (not the editor's own pages) and are read from the saved chapter files, so they catch up when a chapter is saved; only "Figure" captions are numbered
 - Richer ODT/RTF style round-trip (colors, footnotes, per-table styling — reopened tables always get the standard border/padding); RTF is best-effort (bold/italic/underline, paragraph alignment, headings by size, tables, Unicode; lists are exported as literal bullet/number text)
 - ODT Properties: metadata (`meta.xml`), page layout (`styles.xml`) and headings (`text:h` in `content.xml`) are written into the package in-process (vendored miniz plus an XML tree pass; no `zip`/`unzip` needed). Every save is atomic: if any step fails the save fails with a message and the file on disk is unchanged; the previous file is kept as `<name>.bak`. The new file is flushed to the disk (`fsync`, `F_FULLFSYNC` on macOS) before it replaces the old one, so a power cut can't leave an empty file.
-- macOS app is ad-hoc signed only — no Developer ID signature or notarization yet, so the first launch needs right-click → Open (see Install)
 - Status extras (pages / paragraphs) — later
 - Markdown mode: setext headings (`Title` over `===`), indented code blocks, reference-style links, HTML and tables are not styled (they are kept as typed). A file with mixed or lone-CR line endings, or invalid UTF-8, is opened but saved with normalized line endings / replacement characters; zwriter says so in the status bar when it opens such a file. Saving a Markdown document as ODT/TXT/RTF (or the reverse) through Save As writes the new file and reopens it in the matching mode. The ~66-character column applies to Markdown mode; ODT's continuous view keeps its existing width
 - Focus mode's sentence scope follows Unicode rules, so an abbreviation such as "Dr. Smith" still counts as a sentence end
@@ -258,7 +259,7 @@ Markdown and TXT are plain UTF-8 text; nothing else is written into a `.md` file
 a version header.
 
 ```cmake
-project(zwriter VERSION 1.35.4 LANGUAGES CXX)  # bump here only
+project(zwriter VERSION 1.35.5 LANGUAGES CXX)  # bump here only
 ```
 
 Semver `MAJOR.MINOR.PATCH`. GitHub Release tags: `vX.Y.Z`. Artifacts:
@@ -369,6 +370,62 @@ at build time.
 | `Ctrl+Shift+J` | Insert equation… |
 | `Tab` / `Shift+Tab` | Next / previous table cell |
 | `Shift+Enter` | Line break inside a paragraph (in Markdown mode: a new line) |
+
+## Apple Developer ID signing (maintainers)
+
+Both macOS release jobs sign and notarize their disk images:
+`zwriter-X.Y.Z-Darwin.dmg` (Apple Silicon) and `zwriter-X.Y.Z-Darwin-x86_64.dmg` (Intel).
+Before publishing a tag or adding a disk image manually, add all six secrets below under
+**Settings > Secrets and variables > Actions > Repository secrets**. They are repository
+secrets, not environment secrets. If any one is missing, the release workflow fails with an
+error naming the missing secrets, and nothing is published. Signing, notarization, stapling,
+or Gatekeeper check failures also stop the release. Pull request and main-branch CI do not
+need these secrets and build an ad-hoc signed disk image.
+
+| Secret | Format |
+| --- | --- |
+| `MACOS_CERT_P12_BASE64` | Base64 of a Developer ID Application certificate and its private key, exported as a `.p12` file |
+| `MACOS_CERT_PASSWORD` | The password chosen when exporting that `.p12` file |
+| `APPLE_TEAM_ID` | The 10-character Apple Developer Team ID |
+| `ASC_KEY_ID` | The App Store Connect API key ID |
+| `ASC_ISSUER_ID` | The App Store Connect issuer ID (a UUID) |
+| `ASC_KEY_P8_BASE64` | Base64 of the downloaded `AuthKey_XXXX.p8` file |
+
+To create them:
+
+1. In the Apple Developer account, create a **Developer ID Application**
+   certificate if you do not already have one, and install it in the login
+   keychain.
+2. In Keychain Access, open **login**, select **My Certificates**, expand the
+   Developer ID Application certificate so its private key is included, and
+   export it as a `.p12` file with a password. That password is
+   `MACOS_CERT_PASSWORD`.
+3. Encode the `.p12` file and copy the result:
+
+   ```sh
+   base64 -i cert.p12 | pbcopy
+   ```
+
+   Save it as `MACOS_CERT_P12_BASE64`.
+4. The Team ID is shown under Membership details in the Apple Developer
+   account. Save it as `APPLE_TEAM_ID`.
+5. In App Store Connect, open **Users and Access > Integrations > App Store
+   Connect API**, and create a key with the **Developer** role. Download the
+   `AuthKey_XXXX.p8` file. Apple lets you download it only once. The key ID is
+   `ASC_KEY_ID`, and the issuer ID on that page is `ASC_ISSUER_ID`.
+6. Encode the `.p8` file and save it as `ASC_KEY_P8_BASE64`:
+
+   ```sh
+   base64 -i AuthKey_XXXX.p8 | pbcopy
+   ```
+
+For each architecture, the workflow imports the certificate into a temporary keychain and
+signs the bundled libraries, Qt plugins, frameworks, and the app inside-out with the hardened
+runtime. No additional entitlements are used. It notarizes and staples the app, rebuilds and
+signs the disk image, and notarizes and staples the disk image. It checks the result with
+`codesign`, `stapler`, and `spctl` before publishing, then deletes the temporary keychain and
+the decoded key files. The minisign signature on `SHA256SUMS` and the in-app updater are
+unchanged. Checksums are computed after stapling, so they match the published disk images.
 
 ## License
 
