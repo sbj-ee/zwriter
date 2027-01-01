@@ -33,6 +33,13 @@ jobs:
       - name: Check release workflow asset gate
         run: tools/check_release_assets.sh
 
+      - name: macOS bundle check and Apple signing workflow tests
+        run: |
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml
+          fi
+          python3 -W error tests/macos_bundle_test.py
+
   linux:
     name: Linux amd64
     runs-on: ubuntu-latest
@@ -196,6 +203,20 @@ jobs:
           tools/macos/check-bundle.sh "$mnt/zwriter.app"
           codesign --verify --deep --strict --verbose=2 "$mnt/zwriter.app"
           codesign -dv "$mnt/zwriter.app" 2>&1 | grep -E "Identifier|Signature|Format"
+
+      - name: Dry run inside-out signing (ad-hoc, no secrets)
+        run: |
+          set -euo pipefail
+          dmg=$(ls build/zwriter-*-Darwin.dmg)
+          work=$(mktemp -d)
+          mkdir -p "$work/mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$work/mount" "$dmg"
+          trap 'hdiutil detach "$work/mount" -quiet || true; rm -rf "$work"' EXIT
+          ditto "$work/mount/zwriter.app" "$work/zwriter.app"
+          hdiutil detach "$work/mount" -quiet
+          tools/macos_sign_notarize.sh sign-app "$work/zwriter.app" -
+          codesign --verify --deep --strict --verbose=2 "$work/zwriter.app"
+          tools/macos/check-bundle.sh "$work/zwriter.app"
 
       - name: Upload .dmg artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

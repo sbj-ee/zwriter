@@ -3,6 +3,15 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.35.5] — 2026-12-31
+
+- **macOS releases:** both the Apple Silicon and Intel disk images, and the `zwriter.app`
+  inside each, are signed with an Apple Developer ID and notarized and stapled by Apple.
+  The release fails before publishing if any of the six Apple repository secrets is missing.
+  The minisign signature on `SHA256SUMS` and the in-app updater are unchanged.
+- The macOS bundle check accepts the stapled notarization ticket (`Contents/CodeResources`)
+  as a regular file and the signature directory (`Contents/_CodeSignature`), with new tests.
+
 ## [1.35.4] — 2026-12-30
 
 Security fixes, and pictures in exported books.

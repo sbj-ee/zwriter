@@ -25,6 +25,12 @@
    and nothing is released.
    Do not also create the release by hand: the workflow does it, and a release without
    `SHA256SUMS.minisig` can never be installed by the in-app updater.
+   **Apple signing:** before building, make sure all six Apple repository secrets are set
+   (see [Apple Developer ID signing (maintainers)](../README.md#apple-developer-id-signing-maintainers)).
+   Both macOS jobs Developer ID sign and notarize their app and disk image; if any secret is
+   missing, or signing, notarization, or verification fails, nothing is published. Manual
+   backfills also sign and notarize the disk image, using the signing tools from the workflow's
+   commit so that older tags can be rebuilt.
 4. Intel Macs and manual backfills: `Build macOS Intel` runs on `macos-15-intel` using Qt's
    own prebuilt macOS binaries (Qt 6.12.1, the last release with Intel support) instead of
    Homebrew, which no longer provides Intel bottles.
