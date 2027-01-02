@@ -6,12 +6,14 @@
 #include "Update.hpp"
 #include "UpdateChecker.hpp"
 #include "UpdateDialog.hpp"
+#include "MacUpdate.hpp"
 #include "UpdateManager.hpp"
 #include "version.hpp"
 
 #include <QAction>
 #include <QApplication>
 #include <QCryptographicHash>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -31,6 +33,8 @@
 #include <QTextBrowser>
 
 #include <map>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 using namespace zwriter;
 
@@ -160,6 +164,15 @@ public:
         ++closeCalls;
         return allowClose;
     }
+};
+
+class FileUrlHandler : public QObject
+{
+    Q_OBJECT
+public:
+    QList<QUrl> opened;
+public slots:
+    void open(const QUrl &url) { opened.append(url); }
 };
 
 } // namespace
@@ -880,6 +893,126 @@ private slots:
         QTest::qWait(50);
         QCOMPARE(gh.requests.size(), before);
         UpdateManager::setCheckAtStartupEnabled(true);
+    }
+
+    void macInstallFlow_data()
+    {
+        QTest::addColumn<QString>("scenario");
+        for (const char *name : {"later", "restart", "translocated", "mount-error", "wrong-app"}) {
+            QTest::newRow(name) << QString::fromLatin1(name);
+        }
+    }
+
+    void macInstallFlow()
+    {
+        QFETCH(QString, scenario);
+        MockGitHub gh;
+        serveRelease(gh);
+        UpdateManager &m = freshManager(gh);
+        FileUrlHandler handler;
+        QDesktopServices::setUrlHandler(QStringLiteral("file"), &handler, "open");
+        QTemporaryDir temp;
+        const QString base = QFileInfo(temp.path()).canonicalFilePath();
+        const QString installed = base + (scenario == "translocated" ? QStringLiteral("/AppTranslocation/id/d/zwriter.app")
+                                                                     : QStringLiteral("/Applications/zwriter.app"));
+        const auto write = [](const QString &path, const QByteArray &data) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(data) != data.size()) {
+                qFatal("couldn't write test file");
+            }
+        };
+        const auto read = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const auto makeApp = [write](const QString &app, const QString &version, const QString &id) {
+            const QJsonObject o{{"CFBundleIdentifier", id},
+                                {"CFBundleShortVersionString", version},
+                                {"CFBundleExecutable", "zwriter"}};
+            write(app + "/Contents/Info.plist", QJsonDocument(o).toJson());
+            write(app + "/Contents/MacOS/zwriter", "#!/bin/sh\nexit 0\n");
+            QFile::setPermissions(app + "/Contents/MacOS/zwriter",
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        };
+        const QString id = QLatin1String(macupdate::kBundleId);
+        makeApp(installed, "0.9.0", id);
+                m.setMacInstallerForTests(true, installed, [scenario, id, makeApp, read](const macupdate::Command &c) {
+            macupdate::Output o;
+            o.ok = true;
+            if (c.program == "/usr/bin/plutil") {
+                o.out = read(c.arguments.last());
+            } else if (c.program == "/usr/bin/hdiutil" && c.arguments.value(0) == "attach") {
+                if (scenario == "mount-error") {
+                    o.ok = false;
+                    o.error = QStringLiteral("synthetic mount failure");
+                    return o;
+                }
+                const QString mnt = c.arguments.value(c.arguments.indexOf("-mountpoint") + 1);
+                makeApp(mnt + "/zwriter.app", "0.10.0",
+                        scenario == "wrong-app" ? QStringLiteral("com.example.other") : id);
+            } else if (c.program == "/usr/bin/ditto") {
+                makeApp(c.arguments.value(1), "0.10.0", id);
+            }
+            return o;
+        });
+
+        int restarts = 0;
+        m.setRestartHandlerForTests([&restarts]() { ++restarts; });
+        QSignalSpy installedSpy(&m, &UpdateManager::installFinished);
+        QWidget parent;
+        m.checkNow(&parent);
+        QTRY_VERIFY_WITH_TIMEOUT(findTop<UpdateDialog>("updateDialog"), 5000);
+        findTop<UpdateDialog>("updateDialog")->installButton()->click();
+        QTRY_COMPARE_WITH_TIMEOUT(installedSpy.count(), 1, 10000);
+        const auto args = installedSpy.first();
+        // The download is the package for this platform and, on a Mac, this CPU.
+        const QString downloaded = QStringLiteral("/download/v0.10.0/") + platformPackageName();
+        QVERIFY2(gh.requests.contains(downloaded), qPrintable(gh.requests.join(QLatin1Char(' '))));
+#if defined(Q_OS_MACOS)
+        const QString other = QSysInfo::currentCpuArchitecture() == QLatin1String("x86_64")
+                                  ? QStringLiteral("/download/v0.10.0/zwriter-0.10.0-Darwin.dmg")
+                                  : QStringLiteral("/download/v0.10.0/zwriter-0.10.0-Darwin-x86_64.dmg");
+        QVERIFY(!gh.requests.contains(other));
+#else
+        QVERIFY(!gh.requests.contains(QStringLiteral("/download/v0.10.0/zwriter-0.10.0-Darwin.dmg")));
+        QVERIFY(!gh.requests.contains(QStringLiteral("/download/v0.10.0/zwriter-0.10.0-Darwin-x86_64.dmg")));
+#endif
+
+        QString kept;
+        for (const QUrl &u : handler.opened) {
+            kept = u.toLocalFile();
+        }
+        if (scenario == "later" || scenario == "restart") {
+            QVERIFY2(args.at(0).toBool(), qPrintable(args.at(1).toString()));
+            QVERIFY(handler.opened.isEmpty());
+            QVERIFY(read(installed + "/Contents/Info.plist").contains("0.10.0"));
+            QTRY_VERIFY(findTop<QMessageBox>("updateRestart"));
+            findTop<QMessageBox>("updateRestart")
+                ->findChild<QPushButton *>(scenario == "restart" ? QStringLiteral("restartNow")
+                                                                 : QStringLiteral("restartLater"))
+                ->click();
+            if (scenario == "restart") {
+                QTRY_COMPARE(restarts, 1);
+            } else {
+                QCoreApplication::processEvents();
+                QCOMPARE(restarts, 0);
+            }
+            QVERIFY(macupdate::recover(installed, "0.10.0").removed);
+        } else {
+            QVERIFY2(args.at(0).toBool(), qPrintable(args.at(1).toString()));
+            QCOMPARE(handler.opened.size(), 1);
+            QVERIFY(QFileInfo::exists(kept));
+            QVERIFY(m.lastMessage().contains(QStringLiteral("drag zwriter.app to Applications")));
+            QVERIFY(read(installed + "/Contents/Info.plist").contains("0.9.0"));
+        }
+        if (!kept.isEmpty()) {
+            QDir(QFileInfo(kept).absolutePath()).removeRecursively();
+        }
+        QDesktopServices::unsetUrlHandler(QStringLiteral("file"));
+        closeAllTop();
+        m.setRestartHandlerForTests({});
+        m.resetForTests();
     }
 
     // Install: download -> verify -> (mock) pkexec apt install -> restart offer,

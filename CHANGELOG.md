@@ -3,6 +3,10 @@
 All notable changes to zwriter. Versions follow [Semantic Versioning](https://semver.org/);
 the version lives only in `project(zwriter VERSION …)` in `CMakeLists.txt`.
 
+## [1.35.6] — 2027-01-01
+
+- **macOS in-place updates.** After the disk image for this Mac is downloaded and verified, the updater replaces the installed zwriter.app and offers Restart Now or Later. The restart reopens the same document. The previous copy is kept until the new version starts, and is restored if the new version can't be started. If zwriter can't replace itself, it opens the disk image for a drag-to-Applications install, as before. Apple Silicon still uses zwriter-<ver>-Darwin.dmg, and Intel still uses zwriter-<ver>-Darwin-x86_64.dmg.
+
 ## [1.35.5] — 2026-12-31
 
 - **macOS releases:** both the Apple Silicon and Intel disk images, and the `zwriter.app`

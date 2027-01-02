@@ -18,7 +18,7 @@ endif()
 # Single version source of truth (same scheme as zedit). Bump ONLY here.
 # Semver MAJOR.MINOR.PATCH; GitHub Release tags vX.Y.Z; CPack artifact
 # names include PROJECT_VERSION (see cmake/Packaging.cmake).
-project(zwriter VERSION 1.35.5 LANGUAGES CXX)
+project(zwriter VERSION 1.35.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,6 +86,8 @@ endif()
 add_library(zwriter_update STATIC
   src/Minisign.cpp
   src/Minisign.hpp
+  src/MacUpdate.cpp
+  src/MacUpdate.hpp
   src/Update.cpp
   src/Update.hpp
   src/UpdateChecker.cpp
@@ -897,6 +899,12 @@ if(ZWRITER_BUILD_TESTS)
   # (check -> dialog -> download -> verify -> install -> restart prompt)
   # against a mock GitHub on a local socket. No network, no apt, no sudo.
   find_package(Qt6 REQUIRED COMPONENTS Test)
+  add_executable(mac_update_test tests/mac_update_test.cpp)
+  target_link_libraries(mac_update_test PRIVATE zwriter_update Qt6::Test)
+  add_test(NAME mac_update_test COMMAND mac_update_test)
+  set_tests_properties(mac_update_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/config-mac_update_test"
+    TIMEOUT 120)
   foreach(_t minisign_test update_test)
     add_executable(${_t} tests/${_t}.cpp)
     target_link_libraries(${_t} PRIVATE zwriter_update Qt6::Test)
