@@ -1,6 +1,9 @@
 #include "MainWindow.hpp"
 #include "Recovery.hpp"
 #include "UpdateManager.hpp"
+#if defined(Q_OS_MACOS)
+#include "MacUpdate.hpp"
+#endif
 #include "version.hpp"
 
 #include <QApplication>
@@ -129,6 +132,14 @@ int main(int argc, char *argv[])
 
     // Screenshots: no recovery copies, nothing offered.
     Recovery::setDisabledForProcess(!captureDir.isEmpty());
+#if defined(Q_OS_MACOS)
+    // Remove the previous copy kept by an in-place update once the event loop runs.
+    QTimer::singleShot(0, &app, [] {
+        zwriter::macupdate::recover(zwriter::macupdate::bundleOf(QCoreApplication::applicationFilePath()),
+                                    QString::fromLatin1(zwriter::kVersionString));
+    });
+#endif
+
     MainWindow window;
     if (!captureDir.isEmpty()) {
         window.resize(960, 700); // fixed size for reproducible screenshots

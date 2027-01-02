@@ -74,8 +74,12 @@ never installed.
   and zwriter's usual "Save changes?" question still comes first (Cancel keeps zwriter running).
   The restart reopens the same document.
 - **macOS:** the same checks for the disk image built for this Mac, `zwriter-<ver>-Darwin.dmg`
-  on Apple Silicon or `zwriter-<ver>-Darwin-x86_64.dmg` on Intel, then opens it for a
-  drag-to-Applications install (no automated replace; quit and reopen zwriter afterwards).
+  on Apple Silicon or `zwriter-<ver>-Darwin-x86_64.dmg` on Intel, then replaces the installed
+  `zwriter.app` in place and offers **Restart Now** or **Later**. The restart reopens the same
+  document. The previous copy is kept until the new version starts and is restored if the new
+  version can't be started. If the install location isn't writable, zwriter is running from a
+  disk image or a temporary (translocated) copy, or the replacement fails, the updater opens
+  the disk image for a drag-to-Applications install.
   An Intel Mac never downloads the Apple Silicon image: if a release has no Intel `.dmg`
   (the Intel build does not hold up the release), the dialog says so and points to the
   release page.
